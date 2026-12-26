@@ -124,3 +124,21 @@ def test_focusing_box_much_smaller_than_domain(tmp_path: Path) -> None:
     )
     assert res.num_quadrants is not None and res.num_quadrants > 16**3
     assert res.polarization_energy == pytest.approx(-136.61, abs=0.5)
+
+
+def test_coulombic_boundary_conditions_are_applied(tmp_path: Path) -> None:
+    def potentials(bc_type: int) -> list[float]:
+        opts = PBOptions(bc_type=bc_type, ionic_strength=0.0, atoms_write=1)
+        res = run(
+            DATA_DIR / "UNITSPHERE.pqr",
+            options=opts,
+            workdir=tmp_path / str(bc_type),
+            omp_num_threads=1,
+        )
+        lines = res.output_files["phi_on_atoms"].read_text().splitlines()
+        return [float(line.split()[-1]) for line in lines if line.strip()]
+
+    # Without salt, the Coulombic boundary equals the analytic one for a unit charge.
+    null, coulombic, analytic = (potentials(bc) for bc in (1, 2, 3))
+    assert coulombic == pytest.approx(analytic, abs=1e-3)
+    assert min(c - n for c, n in zip(coulombic, null)) > 0.1

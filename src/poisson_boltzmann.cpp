@@ -98,7 +98,6 @@ main (int argc, char **argv)
 
   std::cout << "\n=== [ Building Surface with NanoShaper ] ===\n";
   ray_cache.init_analytical_surf_ns (pb.atoms, pb.surf_type, pb.surf_param, pb.stern_layer, pb.num_threads, pb.l_cr, pb.r_cr, pb.scale);
-  std::vector<NS::Atom> ().swap (pb.atoms);
   std::cout << "\n============================================\n";
 
   TOC ("Building Surface with NanoShaper");
@@ -164,6 +163,9 @@ main (int argc, char **argv)
   std::cout << "============================================\n";
 
   TOC ("Compute numerical solution");
+
+  // The local refinement and the Coulombic boundary conditions need the atoms.
+  std::vector<NS::Atom> ().swap (pb.atoms);
 
   if (pb.atoms_write == 1) {
     TIC ();

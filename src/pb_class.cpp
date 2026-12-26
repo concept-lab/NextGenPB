@@ -26,6 +26,8 @@
 
 #include <cmath>
 #include <cstdio>
+#include <algorithm>
+#include <sstream>
 #include <fstream>
 #include <stdio.h>
 
@@ -907,6 +909,11 @@ poisson_boltzmann::parse_options (int argc, char **argv)
     cc_focusing[1] = g2 ( (mesh_options + "cy_foc").c_str (), 0.0);
     cc_focusing[2] = g2 ( (mesh_options + "cz_foc").c_str (), 0.0);
     n_grid = g2 ( (mesh_options + "n_grid").c_str (), 8);
+    max_cell = g2 ( (mesh_options + "max_cell").c_str (), 2.0);
+    std::istringstream radii (g2 ( (mesh_options + "refine_radii").c_str (), ""));
+
+    for (double radius; radii >> radius;)
+      refine_radii.push_back (radius);
   }
 
   if (mesh_shape == 4) {
@@ -1345,7 +1352,53 @@ poisson_boltzmann::init_tmesh_with_refine_scale ()
 void
 poisson_boltzmann::init_tmesh_with_refine_box_scale ()
 {
-  refine_to_box (l_box, r_box);
+  if (refine_radii.empty ())
+    refine_to_box (l_box, r_box);
+  else
+    refine_around_charges ();
+}
+
+void
+poisson_boltzmann::refine_around_charges ()
+{
+  std::vector<std::array<double,3>> centers;
+
+  for (size_t i = 0; i < pos_atoms.size (); ++i)
+    if (charge_atoms[i] != 0.0)
+      centers.push_back (pos_atoms[i]);
+
+  // Coarsest level allowed in the box around the molecule.
+  const int molecule_level = scale_level - (int) std::floor (std::log2 (std::max (max_cell * scale, 1.0)));
+
+  tmsh.refine_recursive ([this, &centers, molecule_level] (int level, const double *lo, const double *hi) -> bool {
+    if (level < minlevel)
+      return true;
+
+    if (level >= scale_level)
+      return false;
+
+    if (level < molecule_level
+        && hi[0] > l_cr[0] && lo[0] < r_cr[0]
+        && hi[1] > l_cr[1] && lo[1] < r_cr[1]
+        && hi[2] > l_cr[2] && lo[2] < r_cr[2])
+      return true;
+
+    // The children of this cell are 2^finer times larger than the smallest cells.
+    // Larger cells use the last radius, as all the levels above a small cell must be refined.
+    const size_t finer = scale_level - level - 1;
+    const double radius = refine_radii[std::min (finer, refine_radii.size () - 1)];
+
+    return std::any_of (centers.begin (), centers.end (), [=] (const std::array<double,3> &c) {
+      double dist2 = 0.0;
+
+      for (int d = 0; d < 3; ++d) {
+        const double gap = std::max ({lo[d] - c[d], c[d] - hi[d], 0.0});
+        dist2 += gap * gap;
+      }
+
+      return dist2 < radius * radius;
+    });
+  });
 }
 
 bool

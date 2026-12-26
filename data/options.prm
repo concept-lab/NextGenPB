@@ -63,6 +63,13 @@ cy_foc  = 0       # Y-center of focusing region
 cz_foc  = 0       # Z-center of focusing region
 n_grid  = 10      # Number of 1/scale-width intervals in focused zone
 
+# Used only if mesh_shape = 3, replaces the focused region above:
+# Refine around the atoms that are charged in the input file. Cells are at most 1/scale
+# wide within the first distance [A] of these atoms, 2/scale within the second, and so on.
+# Elsewhere, cells are at most max_cell [A] wide around the molecule.
+# refine_radii = 4\ 8\ 12
+# max_cell = 2.0
+
 # Used for mesh_shape = 1 or 2
 unilevel  = 6     # Uniform refinement level across the mesh (2^unilevel elements per side)
 outlevel  = 1     # Minimum refinement level outside the refine box

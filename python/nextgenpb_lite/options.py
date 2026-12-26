@@ -34,6 +34,8 @@ class PBOptions:
     cy_foc: float = 0.0
     cz_foc: float = 0.0
     n_grid: int = 10
+    refine_radii: tuple[float, ...] = ()
+    max_cell: float = 2.0
     unilevel: int = 6
     outlevel: int = 1
     maxlevel: int = 9
@@ -83,6 +85,7 @@ class PBOptions:
     def to_prm(self) -> str:
         """Render options in NextGenPB's GetPot ``.prm`` format."""
         escaped_solver_opts = _escape_getpot_value(self.solver_options)
+        radii = _escape_getpot_value(" ".join(map(str, self.refine_radii)))
         lines = [
             "[input]",
             f"filetype = {self.filetype}",
@@ -102,6 +105,8 @@ class PBOptions:
             f"cy_foc = {self.cy_foc}",
             f"cz_foc = {self.cz_foc}",
             f"n_grid = {self.n_grid}",
+            *([f"refine_radii = {radii}"] if radii else []),
+            f"max_cell = {self.max_cell}",
             f"unilevel = {self.unilevel}",
             f"outlevel = {self.outlevel}",
             f"maxlevel = {self.maxlevel}",

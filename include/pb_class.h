@@ -101,6 +101,8 @@ struct
   //Focusing mesh:
   double cc_focusing[3];
   int n_grid;
+  std::vector<double> refine_radii;
+  double max_cell;
 
   //mesh:
   int maxlevel;
@@ -670,6 +672,10 @@ struct
   /// Refine to scale_level where the cells overlap a box, and to outlevel elsewhere.
   void
   refine_to_box (const double *lo_box, const double *hi_box);
+
+  /// Refine by the distance to the charged atoms, see refine_radii in data/options.prm.
+  void
+  refine_around_charges ();
 
   void
   init_tmesh_with_refine_scale ();

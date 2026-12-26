@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import nextgenpb_lite
-from nextgenpb_lite import PBOptions, get_binary_path, parse_output, prepare, run
+from nextgenpb_lite import PBOptions, PBResult, get_binary_path, parse_output, prepare, run
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO_ROOT / "data"
@@ -124,6 +124,26 @@ def test_focusing_box_much_smaller_than_domain(tmp_path: Path) -> None:
     )
     assert res.num_quadrants is not None and res.num_quadrants > 16**3
     assert res.polarization_energy == pytest.approx(-136.61, abs=0.5)
+
+
+def test_mesh_is_refined_around_the_charged_atoms(tmp_path: Path) -> None:
+    atom = "ATOM  {0:5d}  X    X     1    {1:9.3f}   0.000    0.000  {2:.3f} 1.500\n"
+    pqr = tmp_path / "pair.pqr"
+
+    def solve(charges: tuple[float, float], **mesh: object) -> PBResult:
+        pqr.write_text("".join(atom.format(i + 1, 30.0 * i, q) for i, q in enumerate(charges)))
+        opts = PBOptions(mesh_shape=3, scale=4.0, perfil2=0.2, calc_energy=1, **mesh)
+        return run(pqr, options=opts, workdir=tmp_path / "run", omp_num_threads=1)
+
+    uniform = solve((1.0, 0.0), n_grid=160)
+    one = solve((1.0, 0.0), refine_radii=(4, 8, 12))
+    both = solve((1.0, 1.0), refine_radii=(4, 8, 12))
+    coarse = solve((1.0, 0.0), refine_radii=(4, 8, 12), max_cell=4.0)
+
+    for graded in (one, coarse):
+        assert graded.polarization_energy == pytest.approx(uniform.polarization_energy, rel=2e-3)
+    assert 4096 < coarse.num_quadrants < one.num_quadrants < both.num_quadrants
+    assert both.num_quadrants < uniform.num_quadrants / 3
 
 
 def test_coulombic_boundary_conditions_are_applied(tmp_path: Path) -> None:

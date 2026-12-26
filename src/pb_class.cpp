@@ -1818,6 +1818,9 @@ poisson_boltzmann::create_markers (ray_cache_t & ray_cache)
            || y < ray_cache.l_c[1] || y > ray_cache.r_c[1];
   };
 
+  for (auto & list : ray_cache.rays_list)
+    list.clear ();
+
   // Nodes are shared by up to 8 quadrants, so each one is only tested once.
   enum : signed char { unknown = -1, outside = 0, inside = 1 };
   std::vector<signed char> node_state (tmsh.num_owned_nodes (), unknown);
@@ -1869,7 +1872,7 @@ poisson_boltzmann::create_markers (ray_cache_t & ray_cache)
       // Only the edges of border quadrants are intersected with the surface later on.
       for (int edge = 0; edge < 12; ++edge) {
         const auto ray = edge_ray (quadrant, edge);
-        ray_cache (ray[0], ray[1], edge_axis[edge]);
+        ray_cache.rays_list[edge_axis[edge]].insert (ray);
       }
     }
 
@@ -1879,6 +1882,8 @@ poisson_boltzmann::create_markers (ray_cache_t & ray_cache)
       this->reaction[quad_idx] = 0.0; //quadrant is in
     }
   }
+
+  ray_cache.fill_cache ();
 }
 
 

@@ -43,7 +43,8 @@ ray_cache_t::operator () (double x0, double x1, unsigned direct)
 void
 ray_cache_t::fill_cache ()
 {
-  for (unsigned idir = 0; idir < 3; ++idir) {
+  // z goes first as it is the direction used to test the nodes
+  for (unsigned idir : {2u, 0u, 1u}) {
     num_req_rays[idir] = static_cast<int> (rays_list[idir].size ());
     for (const auto& ray : rays_list[idir]) {
       (*this) (ray[0], ray[1], idir);
@@ -222,7 +223,7 @@ ray_cache_t::compute_ns_inters (crossings_t & ct)
 void
 ray_cache_t::init_analytical_surf_ns (const std::vector<NS::Atom> & atoms, const NS::surface_type & surf_type,
                                       const double & surf_param, const double & stern_layer, const unsigned & num_threads,
-                                      double* l_cr, double* r_cr, double scale, const std::string* configFile)
+                                      double* l_cr, double* r_cr, double scale, bool trace_grid, const std::string* configFile)
 {
   ns = std::make_unique<NS::NanoShaper> (atoms, surf_type, surf_param, stern_layer, num_threads,configFile);
   // set here a consistent grid scale
@@ -245,12 +246,16 @@ ray_cache_t::init_analytical_surf_ns (const std::vector<NS::Atom> & atoms, const
   ns->setConfig<double> ("zmax",r_cr[2]);
   ns->buildAnalyticalSurface ();
 
-  // remember to set this to true in order to collect rays intersections data
-  ns->setCollectGridRays (true);
-  ns->colourGrid ();
-  // retrieve intersections data from the map
+  ns_dir = -1;
 
-  rays = ns->getRaysMap ();
+  // Without the rays of the whole grid, each one is traced when it is first needed.
+  if (trace_grid) {
+    // remember to set this to true in order to collect rays intersections data
+    ns->setCollectGridRays (true);
+    ns->colourGrid ();
+    // retrieve intersections data from the map
+    rays = ns->getRaysMap ();
+  }
 
   l_c[0] = l_cr[0];
   l_c[1] = l_cr[1];
@@ -258,6 +263,17 @@ ray_cache_t::init_analytical_surf_ns (const std::vector<NS::Atom> & atoms, const
   r_c[0] = r_cr[0];
   r_c[1] = r_cr[1];
   r_c[2] = r_cr[2];
+}
+
+
+void
+ray_cache_t::set_direction (unsigned dir)
+{
+  // NanoShaper prepares its data again at each call, even if the direction is the same.
+  if (ns_dir != static_cast<int> (dir)) {
+    ns->setDirection (dir);
+    ns_dir = dir;
+  }
 }
 
 
@@ -275,8 +291,7 @@ ray_cache_t::compute_ns_inters (crossings_t & ct)
       return;
     }
 
-    std::cout << "Sending new ray in x direction for NS!" << std::endl;
-    ns->setDirection (ct.dir);
+    set_direction (ct.dir);
     std::vector<std::pair<double,double*>> ints_norms; //intersections and normals
     ns->castAxisOrientedRay (start_ray, r_c[ct.dir], ints_norms, ct.dir, compute_normals);
 
@@ -303,8 +318,7 @@ ray_cache_t::compute_ns_inters (crossings_t & ct)
       return;
     }
 
-    std::cout << "Sending new ray in y direction for NS!" << std::endl;
-    ns->setDirection (ct.dir);
+    set_direction (ct.dir);
     std::vector<std::pair<double,double*>> ints_norms; //intersections and normals
     ns->castAxisOrientedRay (start_ray, r_c[ct.dir], ints_norms, ct.dir, compute_normals);
 
@@ -331,8 +345,7 @@ ray_cache_t::compute_ns_inters (crossings_t & ct)
       return;
     }
 
-    std::cout << "Sending new ray in z direction for NS!" << std::endl;
-    ns->setDirection (ct.dir);
+    set_direction (ct.dir);
     std::vector<std::pair<double,double*>> ints_norms; //intersections and normals
     ns->castAxisOrientedRay (start_ray, r_c[ct.dir], ints_norms, ct.dir, compute_normals);
 

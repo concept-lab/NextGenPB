@@ -97,7 +97,9 @@ main (int argc, char **argv)
   TIC ();
 
   std::cout << "\n=== [ Building Surface with NanoShaper ] ===\n";
-  ray_cache.init_analytical_surf_ns (pb.atoms, pb.surf_type, pb.surf_param, pb.stern_layer, pb.num_threads, pb.l_cr, pb.r_cr, pb.scale);
+  // A mesh refined around the charges only crosses a few of the rays of the grid.
+  ray_cache.init_analytical_surf_ns (pb.atoms, pb.surf_type, pb.surf_param, pb.stern_layer, pb.num_threads, pb.l_cr, pb.r_cr, pb.scale,
+                                     pb.refine_radii.empty () || pb.loc_refinement == 1);
   std::cout << "\n============================================\n";
 
   TOC ("Building Surface with NanoShaper");

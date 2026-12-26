@@ -47,6 +47,7 @@ struct
   // unsigned dir; //direction of the ray
   std::unique_ptr<NS::NanoShaper> ns;
   // NS::NanoShaper ns;
+  int ns_dir = -1; //direction NanoShaper is ready to trace
   double l_c[3] = {0, 0, 0};
   double r_c[3] = {0, 0, 0};
   // int num_req_rays = 0;
@@ -66,7 +67,11 @@ struct
   void
   init_analytical_surf_ns (const std::vector<NS::Atom> & atoms, const NS::surface_type & surf_type,
                            const double & surf_param, const double & stern_layer, const unsigned & num_threads,
-                           double* l_cr, double* r_cr, double scale,const std::string* configFile=nullptr);
+                           double* l_cr, double* r_cr, double scale, bool trace_grid = true, const std::string* configFile=nullptr);
+
+  void
+  set_direction (unsigned dir);
+
   void
   compute_ns_inters (crossings_t & ct);
 

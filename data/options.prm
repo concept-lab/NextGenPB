@@ -169,8 +169,9 @@ linear_solver = lis
 # -conv_cond   = convergence condition type (default 2 = residual norm)
 # -tol_w       = warning tolerance
 #
-# This example uses SSOR preconditioning with CGS solver and strict tolerance
-solver_options = -p\ ssor\ -ssor_omega\ 0.51\ -i\ cgs\ -tol\ 1.e-6\ -print\ 2\ -conv_cond\ 2\ -tol_w\ 0
+# This example uses SSOR preconditioning with the CG solver, as the matrix is symmetric.
+# With conv_cond 2 and tol_w 0, the tolerance is absolute (1-norm of the residual).
+solver_options = -p\ ssor\ -ssor_omega\ 0.54\ -i\ cg\ -tol\ 1.e-2\ -print\ 2\ -conv_cond\ 2\ -tol_w\ 0
 
 # Alternative solver setup (commented out):
 # solver_options = -i\ cg\ -p\ ilu\ -ilu_fill\ [0]\ -tol\ 1.e-6\ -print\ 2\ -conv_cond\ 2\ -tol_w\ 0

@@ -77,7 +77,7 @@ class PBOptions:
 
     # [algorithm]
     solver_options: str = (
-        "-p ssor -ssor_omega 0.51 -i cgs -tol 1.e-6 -print 2 -conv_cond 2 -tol_w 0"
+        "-p ssor -ssor_omega 0.54 -i cg -tol 1.e-2 -print 2 -conv_cond 2 -tol_w 0"
     )
 
     def to_prm(self) -> str:

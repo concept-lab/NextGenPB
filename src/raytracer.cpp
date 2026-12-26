@@ -22,37 +22,22 @@
 crossings_t &
 ray_cache_t::operator () (double x0, double x1, unsigned direct)
 {
-  static crossings_t cr_t;
+  auto [it, is_new] = rays[direct].try_emplace ({x0, x1});
+  crossings_t & ct = it->second;
 
-  static std::array<double, 2> start_point;
-  start_point = {x0, x1};
-
-  auto it0 = rays[direct].find (start_point);
-
-  if (it0 != rays[direct].end () && it0->second.init == 1) {
-    return rays[direct][start_point];
+  if (is_new) {
+    ct.point[0] = x0;
+    ct.point[1] = x1;
+    ct.dir = direct;
   }
 
-  else if (it0 != rays[direct].end () && it0->second.init == 0) {
+  if (is_new || ct.init == 0) {
     count_new++;
     count_new_dir[direct]++;
-    compute_ns_inters (it0->second);
-  } else {
-    // create a new ray
-    crossings_t tmp;
-    tmp.point[0] = x0;
-    tmp.point[1] = x1;
-    tmp.dir = direct;
-
-    compute_ns_inters (tmp);
-
-    rays[direct][start_point] = std::move (tmp);
-    cr_t = rays[direct][start_point];
-    count_new++;
-    count_new_dir[direct]++;
+    compute_ns_inters (ct);
   }
 
-  return rays[direct][start_point];
+  return ct;
 }
 
 void

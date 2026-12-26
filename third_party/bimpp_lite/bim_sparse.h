@@ -8,6 +8,8 @@
 #ifndef HAVE_SPARSE_H
 #define HAVE_SPARSE_H 1
 
+#include <boost/container/flat_map.hpp>
+#include <boost/container/small_vector.hpp>
 #include <map>
 #include <set>
 #include <vector>
@@ -18,14 +20,19 @@
 //namespace bim
 //{
 
+/// Row of a sparse matrix, sorted by column. The storage is contiguous, and
+/// inline for up to 8 entries, which makes assembly cheaper than with a map.
+template <class T>
+using sparse_row = boost::container::small_flat_map<int, T, 8>;
+
 /// Templated class for sparse row-oriented matrix.
 template <class T>
-class sparse_matrix_template : public std::vector< std::map<int, T> >
+class sparse_matrix_template : public std::vector< sparse_row<T> >
 {
 private:
 
-  typedef std::map<int, T>                col_type;
-  typedef std::vector< std::map<int, T> > row_type;
+  typedef sparse_row<T>                col_type;
+  typedef std::vector< sparse_row<T> > row_type;
 
 public:
 

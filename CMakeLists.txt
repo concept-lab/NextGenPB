@@ -244,7 +244,7 @@ target_include_directories(bimpp_lite PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/third_party/bimpp_lite"
 )
 target_compile_definitions(bimpp_lite PUBLIC BIM_TIMING)
-target_link_libraries(bimpp_lite PUBLIC p4est::p4est p4est::sc)
+target_link_libraries(bimpp_lite PUBLIC p4est::p4est p4est::sc Boost::headers)
 
 # ---------------------------------------------------------------------------
 # 5. NextGenPB Lite executable (ngpb-lite)

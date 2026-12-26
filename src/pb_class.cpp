@@ -1761,113 +1761,72 @@ poisson_boltzmann::create_markers (ray_cache_t & ray_cache)
   reaction_nodes = std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
   reaction_nodes->get_owned_data ().assign (tmsh.num_owned_nodes (), eps_out*k2);
 
-  int num_cycles = 1;
+  // Rays outside the molecular box cannot cross the surface.
+  auto misses_box = [&ray_cache] (double x, double y) {
+    return x < ray_cache.l_c[0] || x > ray_cache.r_c[0]
+           || y < ray_cache.l_c[1] || y > ray_cache.r_c[1];
+  };
 
-  int local_num;
+  // Nodes are shared by up to 8 quadrants, so each one is only tested once.
+  enum : signed char { unknown = -1, outside = 0, inside = 1 };
+  std::vector<signed char> node_state (tmsh.num_owned_nodes (), unknown);
 
-  for (int jj = 0; jj < num_cycles; ++jj) {
-    ray_cache.num_req_rays[0] = 0; //zero at each ref/coarsen cycle
-    ray_cache.num_req_rays[1] = 0; //zero at each ref/coarsen cycle
-    ray_cache.num_req_rays[2] = 0; //zero at each ref/coarsen cycle
-    ray_cache.rays_list[0].clear ();
-    ray_cache.rays_list[1].clear ();
-    ray_cache.rays_list[2].clear ();
+  for (auto quadrant = this->tmsh.begin_quadrant_sweep ();
+       quadrant != this->tmsh.end_quadrant_sweep ();
+       ++quadrant) {
+    int num_int_nodes = 0;
+    int num_hanging = 0;
+    bool in_stern_layer = false;
 
-
-    for (auto quadrant = this->tmsh.begin_quadrant_sweep ();
-         quadrant != this->tmsh.end_quadrant_sweep ();
-         ++quadrant) {
-      int num_int_nodes = 0;
-      int num_int_nodes_stern = 0;
-      int num_hanging[3] = {0, 0, 0};
-      double x,y,z;
-
-      for (int ii = 0; ii < 8; ++ii) {
-        local_num =quadrant->gt (ii);
-        x = quadrant->p (0, ii);
-        y = quadrant->p (1, ii);
-        z = quadrant->p (2, ii);
-
-        if (! quadrant->is_hanging (ii)) {
-          if (this->is_in_ns_surf (ray_cache, x, y, z, 2) > 0.5) { //inside the molecule
-            ++num_int_nodes;
-            ++num_int_nodes_stern;
-            (*epsilon_nodes)[local_num] = eps_in;
-            (*reaction_nodes)[local_num] = 0.0;
-          } else if (this->is_in_ns_surf (ray_cache, x, y, z, 2) < -0.5) {
-            ray_cache.num_req_rays[2]++;
-
-            // std::array<double, 2> ray {x,y};
-
-            ray_cache.rays_list[2].insert ({x,y});
-          }
-
-          if (this->is_in_ns_surf (ray_cache, x, y, z, 0) < -0.5) {
-            ray_cache.num_req_rays[0]++;
-
-            // std::array<double, 2> ray {y,z};
-
-            ray_cache.rays_list[0].insert ({y,z});
-          }
-
-          if (this->is_in_ns_surf (ray_cache, x, y, z, 1) < -0.5) {
-            ray_cache.num_req_rays[1]++;
-
-            std::array<double, 2> ray {x,z};
-
-            ray_cache.rays_list[1].insert ({x,z});
-          }
-
-          if (stern_layer_surf == 1) {
-            if (this->is_in_ns_surf_stern (ray_cache, x, y, z, 2) > 0.5) { //inside the stern layer
-              ++num_int_nodes_stern;
-            }
-          }
-
-
-        } else
-          for (int idir = 0; idir < 3; ++idir) {
-            ++num_hanging[idir];
-
-            if (this->is_in_ns_surf (ray_cache, x, y, z, idir) < -0.5) {
-              ray_cache.num_req_rays[idir]++;
-              std::array<double, 2> ray;
-
-              std::vector<int> direzioni {0,1,2};
-              direzioni.erase (direzioni.begin ()+idir);
-
-              for (unsigned i = 0; i < direzioni.size (); ++i) {
-                ray[i] = quadrant->p (direzioni[i], ii);
-              }
-
-              ray_cache.rays_list[idir].insert (ray);
-
-            }
-          }
+    for (int ii = 0; ii < 8; ++ii) {
+      if (quadrant->is_hanging (ii)) {
+        ++num_hanging;
+        continue;
       }
 
-      if (jj != 0 || num_cycles == 1) {
-        if (num_int_nodes == 0) { //if there's no node inside the molecule
-          this->marker[quadrant->get_forest_quad_idx ()] = 1.0; //quadrant is out
-        } else if (num_int_nodes < (8 - num_hanging[2])) { //if the non hanging nodes are not all inside
-          this->marker[quadrant->get_forest_quad_idx ()] = 1.0/2.0; //"border"
-          border_quad.push_back (quadrant->get_forest_quad_idx ());
-        }
+      const int node = quadrant->gt (ii);
+      const double x = quadrant->p (0, ii);
+      const double y = quadrant->p (1, ii);
+      const double z = quadrant->p (2, ii);
 
-        //else: all the nodes are inside: the quadrant is inside and the marker value is 0
-        if (stern_layer_surf == 1) {
-          for (int idir = 0; idir < 3; ++idir)
-            if (num_int_nodes_stern != 0) { //if there is at least on node inside the stern layer along idir-axis
-              this->marker_k[quadrant->get_forest_quad_idx ()] = 0.0; //quadrant is in
-              this->reaction[quadrant->get_forest_quad_idx ()] = 0.0; //quadrant is in
-            }
-        }
+      if (node_state[node] == unknown) {
+        node_state[node] = outside;
 
+        if (! misses_box (x, y) && is_in_ns_surf (ray_cache, x, y, z, 2) > 0.5) {
+          node_state[node] = inside;
+          (*epsilon_nodes)[node] = eps_in;
+          (*reaction_nodes)[node] = 0.0;
+        }
       }
 
+      num_int_nodes += node_state[node];
+
+      if (stern_layer_surf == 1 && ! in_stern_layer)
+        in_stern_layer = node_state[node] == inside
+                         || (! misses_box (x, y)
+                             && is_in_ns_surf_stern (ray_cache, x, y, z, 2) > 0.5);
     }
 
-    ray_cache.fill_cache ();
+    const auto quad_idx = quadrant->get_forest_quad_idx ();
+
+    if (num_int_nodes == 0) { //if there's no node inside the molecule
+      this->marker[quad_idx] = 1.0; //quadrant is out
+    } else if (num_int_nodes < 8 - num_hanging) { //if the non hanging nodes are not all inside
+      this->marker[quad_idx] = 1.0/2.0; //"border"
+      border_quad.push_back (quad_idx);
+
+      // Only the edges of border quadrants are intersected with the surface later on.
+      for (int edge = 0; edge < 12; ++edge) {
+        const auto ray = edge_ray (quadrant, edge);
+        ray_cache (ray[0], ray[1], edge_axis[edge]);
+      }
+    }
+
+    //else: all the nodes are inside: the quadrant is inside and the marker value is 0
+    if (in_stern_layer) {
+      this->marker_k[quad_idx] = 0.0; //quadrant is in
+      this->reaction[quad_idx] = 0.0; //quadrant is in
+    }
   }
 }
 
@@ -2294,91 +2253,16 @@ poisson_boltzmann::cube_fraction_intersection (tmesh_3d::quadrant_iterator& quad
 {
   std::array<double,12> fraction = {0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
 
-  int dir;
-  int i1, i2;
-  double x1, x2;
-  std::array<double,2> ray;
-
   if (marker[quadrant->get_forest_quad_idx ()] == 0.5) {
-    for (int j: {
-           0,2,4,6
-         })
-      //x-axis edge
-    {
-      dir = 0;
-      i1 = edge2nodes[2 * j ];
-      i2 = edge2nodes[2 * j + 1];
-      x1 = quadrant->p (dir, i1);
-      x2 = quadrant->p (dir, i2);
-      std::vector<int> direzioni {0,1,2};
-      direzioni.erase (direzioni.begin ()+dir);
+    for (int j = 0; j < 12; ++j) {
+      const int dir = edge_axis[j];
+      const double x1 = quadrant->p (dir, edge2nodes[2 * j]);
+      const double x2 = quadrant->p (dir, edge2nodes[2 * j + 1]);
+      const auto it0 = ray_cache.rays[dir].find (edge_ray (quadrant, j));
 
-      for (unsigned i = 0; i < direzioni.size (); ++i) {
-        ray[i] = quadrant->p (direzioni[i], i1);
-      }
-
-      auto it0 = ray_cache.rays[dir].find (ray);
-      auto inters = it0->second.inters;
-
-      for (int ii =0; ii<inters.size (); ii++) {
-        if (inters[ii]>= x1 && inters[ii] <=x2) {
-          fraction[j] = (inters[ii] - x1)/ (x2 - x1);
-        }
-      }
-    }
-
-    for (int j: {
-           1,3,5,7
-         })
-      //y-axis edge
-    {
-      dir = 1;
-      i1 = edge2nodes[2 * j ];
-      i2 = edge2nodes[2 * j + 1];
-      x1 = quadrant->p (dir, i1);
-      x2 = quadrant->p (dir, i2);
-      std::vector<int> direzioni {0,1,2};
-      direzioni.erase (direzioni.begin ()+dir);
-
-      for (unsigned i = 0; i < direzioni.size (); ++i) {
-        ray[i] = quadrant->p (direzioni[i], i1);
-      }
-
-      auto it0 = ray_cache.rays[dir].find (ray);
-      auto inters = it0->second.inters;
-
-      for (int ii =0; ii<inters.size (); ii++) {
-        if (inters[ii]>= x1 && inters[ii] <=x2) {
-          fraction[j] = (inters[ii] - x1)/ (x2 - x1);
-        }
-      }
-    }
-
-    for (int j: {
-           8,9,10,11
-         })
-      //z-axis edge
-    {
-      dir = 2;
-      i1 = edge2nodes[2 * j ];
-      i2 = edge2nodes[2 * j + 1];
-      x1 = quadrant->p (dir, i1);
-      x2 = quadrant->p (dir, i2);
-      std::vector<int> direzioni {0,1,2};
-      direzioni.erase (direzioni.begin ()+dir);
-
-      for (unsigned i = 0; i < direzioni.size (); ++i) {
-        ray[i] = quadrant->p (direzioni[i], i1);
-      }
-
-      auto it0 = ray_cache.rays[dir].find (ray);
-      auto inters = it0->second.inters;
-
-      for (int ii =0; ii<inters.size (); ii++) {
-        if (inters[ii]>= x1 && inters[ii] <=x2) {
-          fraction[j] = (inters[ii] - x1)/ (x2 - x1);
-        }
-      }
+      for (const double inters : it0->second.inters)
+        if (inters >= x1 && inters <= x2)
+          fraction[j] = (inters - x1)/ (x2 - x1);
     }
   }
 
@@ -2397,17 +2281,9 @@ poisson_boltzmann::normal_intersection (tmesh_3d::quadrant_iterator& quadrant,
   double x1 = quadrant->p (dir, i1),
          x2 = quadrant->p (dir, i2);
 
-  std::array<double,2> ray;
-  std::vector<int> direzioni = {0,1,2};
-  direzioni.erase (direzioni.begin ()+dir);
-
-  for (unsigned i = 0; i < direzioni.size (); ++i) {
-    ray[i] = quadrant->p (direzioni[i], i1);
-  }
-
-  auto it0 = ray_cache.rays[dir].find (ray);
-  auto normali = it0->second.normals;
-  auto inters = it0->second.inters;
+  const auto it0 = ray_cache.rays[dir].find (edge_ray (quadrant, edge));
+  const auto &normali = it0->second.normals;
+  const auto &inters = it0->second.inters;
 
   frac = 0.5;
 

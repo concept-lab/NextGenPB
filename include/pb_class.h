@@ -197,6 +197,16 @@ struct
     2, 6
   };
 
+  /// Coordinates identifying the axis-aligned ray that contains an edge.
+  static std::array<double, 2>
+  edge_ray (tmesh_3d::quadrant_iterator& quadrant, int edge)
+  {
+    const int dir = edge_axis[edge];
+    const int node = edge2nodes[2 * edge];
+    return {quadrant->p (dir == 0 ? 1 : 0, node),
+            quadrant->p (dir == 2 ? 1 : 2, node)};
+  }
+
 
 
   int edgeTable[256]= {

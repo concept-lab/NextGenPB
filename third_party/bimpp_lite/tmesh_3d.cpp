@@ -233,7 +233,7 @@ void
 tmesh_3d::quadrant_t::update (p4est_topidx_t tree,
 			      p8est_quadrant_t *q)
 {
-  p8est_quadrant_t node, parent;
+  p8est_quadrant_t parent;
   idx_t i, j;
   int hanging_corner[8];
   p8est_lnodes_t *ln = the_tmesh->lnodes;
@@ -254,11 +254,26 @@ tmesh_3d::quadrant_t::update (p4est_topidx_t tree,
   this->tree_idx     = tree;
   this->the_quadrant = q;
 
-  for (i = 0; i < 8; ++i)
+  // Trees are axis-aligned boxes, so each coordinate is interpolated on its
+  // own between two opposite tree corners.
+  const p8est_connectivity_t *conn = this->the_tmesh->conn;
+  const p4est_topidx_t *tree_vertices = conn->tree_to_vertex + 8 * tree_idx;
+  const double *tree_lo = conn->vertices + 3 * tree_vertices[0];
+  const double *tree_hi = conn->vertices + 3 * tree_vertices[7];
+  const p4est_qcoord_t origin[3] = {q->x, q->y, q->z};
+  const p4est_qcoord_t len = P8EST_QUADRANT_LEN (q->level);
+
+  for (int d = 0; d < 3; ++d)
     {
-      p8est_quadrant_corner_node (this->the_quadrant, i, &node);
-      p8est_qcoord_to_vertex (this->the_tmesh->conn, tree_idx,
-			      node.x, node.y, node.z, &(vxyz[3 * i]));
+      double ends[2];
+      for (int side = 0; side < 2; ++side)
+	{
+	  const double w = double (origin[d] + side * len) / P8EST_ROOT_LEN;
+	  ends[side] = (1.0 - w) * tree_lo[d] + w * tree_hi[d];
+	}
+
+      for (i = 0; i < 8; ++i)
+	vxyz[3 * i + d] = ends[(i >> d) & 1];
     }
 
   if (ln != nullptr)

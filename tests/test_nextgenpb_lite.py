@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import nextgenpb_lite
-from nextgenpb_lite import PBOptions, get_binary_path, parse_output, run
+from nextgenpb_lite import PBOptions, get_binary_path, parse_output, prepare, run
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO_ROOT / "data"
@@ -142,3 +142,32 @@ def test_coulombic_boundary_conditions_are_applied(tmp_path: Path) -> None:
     null, coulombic, analytic = (potentials(bc) for bc in (1, 2, 3))
     assert coulombic == pytest.approx(analytic, abs=1e-3)
     assert min(c - n for c, n in zip(coulombic, null)) > 0.1
+
+
+def test_prepared_system_matches_separate_runs(tmp_path: Path) -> None:
+    # Two atoms, so that the padding atoms of small molecules are also covered.
+    atom = "ATOM  {0:5d}  X    X     1    {1:9.3f}   0.000    0.000  {2:.3f} 1.500\n"
+    charge_sets = [(1.0, 0.0), (-0.3, 0.8), (1.0, 0.0)]
+    opts = PBOptions(bc_type=2, calc_energy=2, calc_coulombic=1, atoms_write=1)
+
+    def write_pqr(charges: tuple[float, float]) -> Path:
+        pqr = tmp_path / "pair.pqr"
+        pqr.write_text("".join(atom.format(i + 1, 2.0 * i, q) for i, q in enumerate(charges)))
+        return pqr
+
+    args = dict(options=opts, omp_num_threads=1)
+    with prepare(write_pqr((0.0, 0.0)), workdir=tmp_path / "open", **args) as system:
+        for charges in charge_sets:
+            res = system.solve(charges)
+            ref = run(write_pqr(charges), workdir=tmp_path / "ref", **args)
+            assert res.num_quadrants == ref.num_quadrants
+            for key in ("net_charge", "polarization_energy", "total_electrostatic_energy"):
+                assert getattr(res, key) == pytest.approx(getattr(ref, key), rel=1e-6)
+            assert (
+                res.output_files["phi_on_atoms"].read_text()
+                == ref.output_files["phi_on_atoms"].read_text()
+            )
+
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            system.solve([1.0])
+        assert "Expected 2 numeric charges" in error.value.stderr

@@ -89,6 +89,16 @@ print("Direct ionic energy [kT]:", result.direct_ionic_energy)
 print("Generated files:", result.output_files)
 ```
 
+To solve the same structure with several sets of charges, prepare it once:
+
+```python
+from nextgenpb_lite import prepare
+
+with prepare("data/UNITSPHERE.pqr", options=options) as system:
+    for charges in ([1.0], [-1.0]):
+        print(system.solve(charges).polarization_energy)
+```
+
 # Documentation & Tutorials
 ---
 

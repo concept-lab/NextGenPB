@@ -173,6 +173,8 @@ struct
   std::unique_ptr<distributed_vector> epsilon_nodes;
   std::unique_ptr<distributed_vector> reaction_nodes;
   double net_charge;
+  size_t num_dummy_atoms = 0;
+  bool serve = false;
   int calc_coulombic;
 
   std::unique_ptr<distributed_vector> phi;
@@ -733,6 +735,11 @@ struct
 
   void
   export_p4est ();
+
+  /// Replace the atom charges with the next line of the stream, one value per
+  /// atom of the input file. Returns false at the end of the stream.
+  bool
+  read_charges (std::istream &input);
 
   /// Build everything in the linear system that does not depend on the charges.
   void

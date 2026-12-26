@@ -153,7 +153,6 @@ main (int argc, char **argv)
       std::cout << "Neumann";
 
     pb.lis_assemble (ray_cache);
-    pb.lis_solve_potential ();
   } else {
     std::cerr << "Invalid linear solver selected: '" << pb.linear_solver_name
               << "'. NextGenPB Lite supports only 'lis'." << std::endl;
@@ -161,25 +160,44 @@ main (int argc, char **argv)
     return 1;
   }
 
-  std::cout << "============================================\n";
+  TOC ("Assemble linear system");
 
-  TOC ("Compute numerical solution");
+  // With --serve, solve for each line of charges read from the standard input.
+  do {
+    if (pb.serve) {
+      std::cout << "[ngpb-lite ready]" << std::endl;
 
-  if (pb.atoms_write == 1) {
+      if (!pb.read_charges (std::cin))
+        break;
+    }
+
     TIC ();
-    pb.write_potential_on_atoms_fast ();
-    TOC ("Write potential on atoms")
-  }
+    pb.lis_solve_potential ();
+    std::cout << "============================================\n";
+    TOC ("Compute numerical solution");
 
-  if (pb.calc_energy > 0) {
-    TIC ();
+    if (pb.atoms_write == 1) {
+      TIC ();
+      pb.write_potential_on_atoms_fast ();
+      TOC ("Write potential on atoms")
+    }
 
-    if (pb.loc_refinement == 1 || pb.mesh_shape > 2 || (pb.mesh_shape==2 && pb.refine_box==1))
-      pb.energy (ray_cache);
-    else
-      pb.energy_fast (ray_cache);
+    if (pb.calc_energy > 0) {
+      TIC ();
 
-    TOC ("Compute energy")
+      if (pb.loc_refinement == 1 || pb.mesh_shape > 2 || (pb.mesh_shape==2 && pb.refine_box==1))
+        pb.energy (ray_cache);
+      else
+        pb.energy_fast (ray_cache);
+
+      TOC ("Compute energy")
+    }
+  } while (pb.serve);
+
+  if (!pb.phi) {
+    // The input ended before any charges.
+    lis_finalize ();
+    return 0;
   }
 
   if (pb.surf_write == 1) {

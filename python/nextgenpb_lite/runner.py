@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 from ._cli import get_binary_path
 from .options import PBOptions
@@ -91,23 +91,15 @@ def parse_output(stdout: str) -> dict[str, Any]:
     return parsed
 
 
-def run(
-    pqr_file: str | Path | None = None,
-    *,
-    prm_file: str | Path | None = None,
-    options: PBOptions | None = None,
-    workdir: str | Path | None = None,
-    omp_num_threads: int | None = None,
-    check: bool = True,
-    timeout: float | None = None,
-    extra_args: Sequence[str] | None = None,
-) -> PBResult:
-    """Run ``ngpb-lite`` and return a parsed :class:`PBResult`.
-
-    Provide either ``prm_file`` (path to an existing ``.prm`` file) or ``options``
-    (:class:`PBOptions`). If neither is given, default :class:`PBOptions` are used
-    and ``pqr_file`` must be provided.
-    """
+def _setup(
+    pqr_file: str | Path | None,
+    prm_file: str | Path | None,
+    options: PBOptions | None,
+    workdir: str | Path | None,
+    omp_num_threads: int | None,
+    extra_args: Sequence[str] | None,
+) -> tuple[list[str], Path, dict[str, str]]:
+    """Return the command, working directory and environment of a calculation."""
     if prm_file is not None and options is not None:
         raise ValueError("Specify either 'prm_file' or 'options', not both.")
     if prm_file is None and pqr_file is None and (options is None or not options.filename):
@@ -138,7 +130,29 @@ def run(
     env = os.environ.copy()
     if omp_num_threads is not None:
         env["OMP_NUM_THREADS"] = str(omp_num_threads)
+    return cmd, run_dir, env
 
+
+def run(
+    pqr_file: str | Path | None = None,
+    *,
+    prm_file: str | Path | None = None,
+    options: PBOptions | None = None,
+    workdir: str | Path | None = None,
+    omp_num_threads: int | None = None,
+    check: bool = True,
+    timeout: float | None = None,
+    extra_args: Sequence[str] | None = None,
+) -> PBResult:
+    """Run ``ngpb-lite`` and return a parsed :class:`PBResult`.
+
+    Provide either ``prm_file`` (path to an existing ``.prm`` file) or ``options``
+    (:class:`PBOptions`). If neither is given, default :class:`PBOptions` are used
+    and ``pqr_file`` must be provided.
+    """
+    cmd, run_dir, env = _setup(
+        pqr_file, prm_file, options, workdir, omp_num_threads, extra_args
+    )
     proc = subprocess.run(
         cmd,
         cwd=str(run_dir),
@@ -154,7 +168,11 @@ def run(
             proc.returncode, cmd, output=proc.stdout, stderr=proc.stderr
         )
 
-    parsed = parse_output(proc.stdout)
+    return _result(proc.returncode, proc.stdout, proc.stderr, run_dir)
+
+
+def _result(returncode: int, stdout: str, stderr: str, run_dir: Path) -> PBResult:
+    parsed = parse_output(stdout)
     output_files = {
         key: run_dir / fname
         for key, fname in _KNOWN_OUTPUT_FILES.items()
@@ -162,9 +180,9 @@ def run(
     }
 
     return PBResult(
-        returncode=proc.returncode,
-        stdout=proc.stdout,
-        stderr=proc.stderr,
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
         workdir=run_dir,
         num_atoms=parsed.get("num_atoms"),
         num_nodes=parsed.get("num_nodes"),
@@ -177,4 +195,83 @@ def run(
         total_electrostatic_energy=parsed.get("total_electrostatic_energy"),
         timings=parsed.get("timings", {}),
         output_files=output_files,
+    )
+
+
+class PreparedSystem:
+    """Molecule with its surface, grid and matrix ready, returned by :func:`prepare`.
+
+    The data stay in an open ``ngpb-lite`` process until :meth:`close`.
+    """
+
+    def __init__(self, cmd: list[str], run_dir: Path, env: dict[str, str]) -> None:
+        self.workdir = run_dir
+        self._stderr = run_dir / "stderr.txt"
+        with self._stderr.open("w") as stderr:
+            self._proc = subprocess.Popen(
+                [*cmd, "--serve"],
+                cwd=str(run_dir),
+                env=env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=stderr,
+                text=True,
+            )
+        self._preparation = self._read()
+
+    def _read(self) -> str:
+        lines: list[str] = []
+        for line in self._proc.stdout:
+            if line == "[ngpb-lite ready]\n":
+                return "".join(lines)
+            lines.append(line)
+        self.close()
+        raise subprocess.CalledProcessError(
+            self._proc.returncode,
+            self._proc.args,
+            output="".join(lines),
+            stderr=self._stderr.read_text(),
+        )
+
+    def solve(self, charges: Iterable[float]) -> PBResult:
+        """Solve for new charges, given in the order of the input file.
+
+        Output files are overwritten by the next call. Surface and map files, and
+        the timings, are only written when the system is closed.
+        """
+        try:
+            self._proc.stdin.write(" ".join(repr(float(q)) for q in charges) + "\n")
+            self._proc.stdin.flush()
+        except BrokenPipeError:
+            pass  # _read reports why the process ended
+        output = self._preparation + self._read()
+        return _result(0, output, self._stderr.read_text(), self.workdir)
+
+    def close(self) -> None:
+        """End the process and free its memory."""
+        if self._proc.returncode is None:
+            self._proc.communicate()
+
+    def __enter__(self) -> PreparedSystem:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def prepare(
+    pqr_file: str | Path | None = None,
+    *,
+    prm_file: str | Path | None = None,
+    options: PBOptions | None = None,
+    workdir: str | Path | None = None,
+    omp_num_threads: int | None = None,
+    extra_args: Sequence[str] | None = None,
+) -> PreparedSystem:
+    """Prepare a molecule to be solved for several sets of charges.
+
+    Takes the same input as :func:`run`; the charges in the file are not used.
+    """
+    return PreparedSystem(
+        *_setup(pqr_file, prm_file, options, workdir, omp_num_threads, extra_args)
     )

@@ -853,6 +853,8 @@ poisson_boltzmann::parse_options (int argc, char **argv)
     filetype = "pqr"; // Forza il filetype a pqr se viene specificato un file
   }
 
+  serve = g.search ("--serve");
+
   if (rank == 0)
     std::cout << "Selected molecule file:   " << pqrfilename << std::endl;
 
@@ -1131,6 +1133,8 @@ poisson_boltzmann::read_atoms_from_pqr (std::basic_istream<char> &inputfile)
       dummy.radius = 0.0;
       atoms.push_back (dummy);
     }
+
+    num_dummy_atoms = 6;
   }
 }
 
@@ -1161,6 +1165,31 @@ poisson_boltzmann::read_atoms_from_class ()
       r_atoms.push_back (i.radius);
     }
   }
+}
+
+bool
+poisson_boltzmann::read_charges (std::istream &input)
+{
+  std::string line;
+
+  if (!std::getline (input, line))
+    return false;
+
+  std::istringstream values (line);
+  std::vector<double> charges {std::istream_iterator<double> (values), {}};
+  charges.resize (charges.size () + num_dummy_atoms, 0.0);
+
+  if (!values.eof () || charges.size () != atoms.size ()) {
+    std::cerr << "Expected " << atoms.size () - num_dummy_atoms << " numeric charges" << std::endl;
+    std::exit (1);
+  }
+
+  for (size_t i = 0; i < atoms.size (); ++i)
+    atoms[i].charge = charges[i];
+
+  net_charge = std::accumulate (charges.begin (), charges.end (), 0.0);
+  charge_atoms = std::move (charges);
+  return true;
 }
 
 void

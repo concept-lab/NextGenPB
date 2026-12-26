@@ -650,6 +650,10 @@ struct
   void
   init_tmesh ();
 
+  /// Refine to scale_level where the cells overlap a box, and to outlevel elsewhere.
+  void
+  refine_to_box (const double *lo_box, const double *hi_box);
+
   void
   init_tmesh_with_refine_scale ();
 

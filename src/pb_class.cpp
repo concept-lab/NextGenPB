@@ -1285,53 +1285,9 @@ poisson_boltzmann::init_tmesh ()
 
 
 void
-poisson_boltzmann::init_tmesh_with_refine_scale ()
+poisson_boltzmann::refine_to_box (const double *lo_box, const double *hi_box)
 {
-
-  for (auto i = 0; i < outlevel; ++i) {
-    tmsh.set_refine_marker (uniform_refinement);
-    tmsh.refine (0, 1);
-  }
-
-  auto refinement = [this]
-  (tmesh_3d::quadrant_iterator q) -> int {
-    int currentlevel = static_cast<int> (q->the_quadrant->level);
-    int retval = 0;
-    double x1, y1, z1;
-
-    if (currentlevel >= this->scale_level)
-      retval = 0;
-    else {
-      for (int ii = 0; ii < 8; ++ii) {
-        if (! q->is_hanging (ii)) {
-          x1 = q -> p (0, ii);
-          y1 = q -> p (1, ii);
-          z1 = q -> p (2, ii);
-
-          if ( (x1 >= this->l_c[0]) && (x1 <= this->r_c[0])
-               && (y1 >= this->l_c[1]) && (y1 <= this->r_c[1])
-               && (z1 >= this->l_c[2]) && (z1 <= this->r_c[2])) {
-            retval = 1;
-            break;
-          }
-        }
-      }
-    }
-
-    return (retval);
-  };
-
-  for (auto i = 0; i < scale_level; ++i) {
-    tmsh.set_refine_marker (refinement);
-    tmsh.refine (0, 1);
-  }
-}
-
-
-void
-poisson_boltzmann::init_tmesh_with_refine_box_scale ()
-{
-  tmsh.refine_recursive ([this] (int level, const double *lo, const double *hi) -> bool {
+  tmsh.refine_recursive ([this, lo_box, hi_box] (int level, const double *lo, const double *hi) -> bool {
     if (level < outlevel)
       return true;
 
@@ -1342,12 +1298,25 @@ poisson_boltzmann::init_tmesh_with_refine_box_scale ()
     // The tolerance keeps roundoff from deciding whether cells touching a face count.
     for (int d = 0; d < 3; ++d) {
       const double tol = 1.e-6 * (hi[d] - lo[d]);
-      if (hi[d] < l_box[d] - tol || lo[d] > r_box[d] + tol)
+      if (hi[d] < lo_box[d] - tol || lo[d] > hi_box[d] + tol)
         return false;
     }
 
     return true;
   });
+}
+
+void
+poisson_boltzmann::init_tmesh_with_refine_scale ()
+{
+  refine_to_box (l_c, r_c);
+}
+
+
+void
+poisson_boltzmann::init_tmesh_with_refine_box_scale ()
+{
+  refine_to_box (l_box, r_box);
 }
 
 bool

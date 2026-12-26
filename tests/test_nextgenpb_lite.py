@@ -109,3 +109,18 @@ def test_python_api_1ccm(tmp_path: Path) -> None:
     assert res.num_atoms == 642
     assert res.polarization_energy is not None and res.polarization_energy < 0.0
     assert res.timings
+
+
+def test_focusing_box_much_smaller_than_domain(tmp_path: Path) -> None:
+    # The domain is over 32 times wider than the focusing box.
+    opts = PBOptions(
+        mesh_shape=3, scale=4.0, n_grid=16, perfil2=0.005, calc_energy=1, calc_coulombic=0
+    )
+    res = run(
+        DATA_DIR / "UNITSPHERE.pqr",
+        options=opts,
+        workdir=tmp_path,
+        omp_num_threads=1,
+    )
+    assert res.num_quadrants is not None and res.num_quadrants > 16**3
+    assert res.polarization_energy == pytest.approx(-136.61, abs=0.5)

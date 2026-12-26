@@ -509,8 +509,8 @@ poisson_boltzmann::create_mesh ()
       }
     }
 
-    //calcolo outlevel
-    unsigned int ratio_l_b;
+    // Uniform levels needed for cells no larger than the focusing box, at most 5.
+    unsigned int ratio_l_b = 5;
     double len_box_foc = n_grid/scale;
     double len_box = rr[0]-ll[0];
 
@@ -1340,37 +1340,16 @@ poisson_boltzmann::init_tmesh_with_refine_box_scale ()
   auto refinement = [this]
   (tmesh_3d::quadrant_iterator q) -> int {
     int currentlevel = static_cast<int> (q->the_quadrant->level);
-    int retval = 0;
-    double x1, y1, z1;
 
     if (currentlevel >= this->scale_level)
-      retval = 0;
-    else {
-      for (int ii = 0; ii < 8; ++ii) {
-        if (! q->is_hanging (ii)) {
-          x1 = q -> p (0, ii);
-          y1 = q -> p (1, ii);
-          z1 = q -> p (2, ii);
+      return 0;
 
-          if ( (x1 >= this->l_box[0]) && (x1 <= this->r_box[0])
-               && (y1 >= this->l_box[1]) && (y1 <= this->r_box[1])
-               && (z1 >= this->l_box[2]) && (z1 <= this->r_box[2])) {
-            retval = 1;
-            break;
-          }
+    // Test for overlap, as cells larger than the box may have no corner inside it.
+    for (int d = 0; d < 3; ++d)
+      if (q->p (d, 7) < this->l_box[d] || q->p (d, 0) > this->r_box[d])
+        return 0;
 
-          // else if ((x1 >= this->l_c[0]) && (x1 <= this->r_c[0])
-          // && (y1 >= this->l_c[1]) && (y1 <= this->r_c[1])
-          // && (z1 >= this->l_c[2]) && (z1 <= this->r_c[2])
-          // &&currentlevel < this->scale_level_min_box) {
-          // retval = 1;
-          // break;
-          // }
-        }
-      }
-    }
-
-    return (retval);
+    return 1;
   };
 
   for (auto i = 0; i < scale_level; ++i) {

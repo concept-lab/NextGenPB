@@ -1809,7 +1809,7 @@ poisson_boltzmann::export_p4est ()
 
 
 void
-poisson_boltzmann::lis_compute_electric_potential (ray_cache_t & ray_cache)
+poisson_boltzmann::lis_assemble (ray_cache_t & ray_cache)
 {
   const int rank = 0;
   const int size = 1;
@@ -1823,22 +1823,106 @@ poisson_boltzmann::lis_compute_electric_potential (ray_cache_t & ray_cache)
   double C_0 = 1.0e3*N_av*ionic_strength; //Bulk concentration of monovalent species
   double k2 = 2.0*C_0*Angs*Angs*e*e/ (e_0*e_out*kb*T);
 
-  rho_fixed = std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
-  rho_fixed->get_owned_data ().assign (tmsh.num_owned_nodes (), 0.0);
-
   std::unique_ptr<distributed_vector> ones =
     std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
   ones->get_owned_data ().assign (tmsh.num_owned_nodes (), 1.0);
 
   std::vector<double> const_ones (tmsh.num_local_quadrants (), 1.0);
 
-  std::unique_ptr<distributed_vector> vol_patch =
-    std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
+  vol_patch = std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
 
   bim3a_rhs (tmsh, const_ones, *ones, *vol_patch);
 
   search_points ();
 
+  //////////////////////////////////////////////////////////////////
+  auto func_frac = [&] (tmesh_3d::quadrant_iterator& quadrant) {
+    return cube_fraction_intersection (quadrant,ray_cache);
+  };
+
+  std::unique_ptr<distributed_sparse_matrix> A =
+    std::make_unique<distributed_sparse_matrix> ();
+  A->set_ranges (tmsh.num_owned_nodes ());
+  std::unique_ptr<distributed_vector> rhs =
+    std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
+
+  bim3a_laplacian_frac (tmsh, *epsilon_nodes, *A, func_frac);
+
+
+  if (stern_layer_surf == 1) { //se c'è lo stern leyer
+    bim3a_reaction (tmsh, reaction, *ones, *A);
+  } else {
+    bim3a_reaction_frac (tmsh, (*reaction_nodes), *ones, *A, func_frac);
+  }
+
+  reaction_nodes.reset ();
+  ones.reset ();
+  std::vector<double> ().swap (const_ones);
+  std::vector<double> ().swap (reaction);
+  std::vector<double> ().swap (marker);
+
+  // Set boundary conditions.
+  dirichlet_bcs3_quad bcs;
+
+  if (bc == 1 && std::fabs (pot_bc) > 1.e-5 && rank == 0) //check if the potential at the boundary is ~0
+    std::cerr << "[WARNING] Boundary conditions may be inaccurate!!\n";
+
+  if (bc >= 1 && bc <= 3) {
+    // The boundary values depend on the charges, so only the nodes are stored here.
+    for (auto const & ibc : bcells) {
+      bcs.push_back (std::make_tuple (ibc.first, ibc.second,
+      [&] (tmesh_3d::quadrant_iterator quadrant, tmesh_3d::idx_t i) {
+        bc_nodes.push_back ({quadrant->gt (i), 0.0, {quadrant->p (0, i), quadrant->p (1, i), quadrant->p (2, i)}});
+        return 0.0;
+      }));
+    }
+
+    bim3a_dirichlet_bc (tmsh, bcs, *A, *rhs);
+
+    for (auto & node : bc_nodes)
+      node.diagonal = (*A)[node.row][node.row];
+  }
+
+  if (size > 1)
+    A->assemble ();
+
+  // std::cout << "\nMatrix and rhs assembled!"<< std::endl;
+
+  //CSR
+  (*A).csr (vals, jcol, irow);
+
+  // lis MATRIX
+  LIS_INT n, nnz; //n: matrix dim ; nnz: numb of non zero elems
+  LIS_INT *index; //array of integer containing the col index of non zero elems
+  LIS_INT *ptr; //array of integer with starting points of rows
+  LIS_SCALAR *value; //array of double stores non-zero elements of matrix A along the row
+
+  nnz = (*A).owned_nnz ();
+  n = tmsh.num_owned_nodes ();
+
+  A.reset ();
+
+  lis_matrix_create (LIS_COMM_WORLD, &A_lis);
+
+  lis_matrix_set_size (A_lis, n, 0);
+  ptr = &irow[0];
+  index = &jcol[0];
+  value = &vals[0];
+
+  lis_matrix_set_csr (nnz, ptr, index, value, A_lis);
+
+
+  lis_matrix_assemble (A_lis);
+}
+
+
+void
+poisson_boltzmann::lis_solve_potential ()
+{
+  const int size = 1;
+
+  rho_fixed = std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
+  rho_fixed->get_owned_data ().assign (tmsh.num_owned_nodes (), 0.0);
 
   for (auto it = lookup_table.begin (); it!=lookup_table.end (); ++it) {
     //linear approx:
@@ -1865,99 +1949,31 @@ poisson_boltzmann::lis_compute_electric_potential (ray_cache_t & ray_cache)
     }
   }
 
-  vol_patch.reset ();
-
-  //////////////////////////////////////////////////////////////////
-  auto func_frac = [&] (tmesh_3d::quadrant_iterator& quadrant) {
-    return cube_fraction_intersection (quadrant,ray_cache);
-  };
-
-  std::unique_ptr<distributed_sparse_matrix> A =
-    std::make_unique<distributed_sparse_matrix> ();
-  A->set_ranges (tmsh.num_owned_nodes ());
-  std::unique_ptr<distributed_vector> rhs =
-    std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
-
-  bim3a_laplacian_frac (tmsh, *epsilon_nodes, *A, func_frac);
-
-
-  if (stern_layer_surf == 1) { //se c'è lo stern leyer
-    bim3a_reaction (tmsh, reaction, *ones, *A);
-  } else {
-    bim3a_reaction_frac (tmsh, (*reaction_nodes), *ones, *A, func_frac);
-  }
-
   if (size >1) {
     bim3a_solution_with_ghosts (tmsh, *rho_fixed);
   }
 
+  std::vector<double> const_ones (tmsh.num_local_quadrants (), 1.0);
+  std::unique_ptr<distributed_vector> rhs =
+    std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
+
   bim3a_rhs (tmsh, const_ones, *rho_fixed, *rhs);
 
   rho_fixed.reset ();
-  reaction_nodes.reset ();
-  ones.reset ();
-  std::vector<double> ().swap (const_ones);
-  std::vector<double> ().swap (reaction);
-  std::vector<double> ().swap (marker);
 
-  // Set boundary conditions.
-  dirichlet_bcs3 bcs;
+  for (auto const & node : bc_nodes) {
+    double value = 0.0; //hom Dir bc
 
-  if (bc == 1) { //hom Dir bc
-    if (std::fabs (pot_bc) > 1.e-5 && rank == 0) //check if the potential at the boundary is ~0
-      std::cerr << "[WARNING] Boundary conditions may be inaccurate!!\n";
+    if (bc == 2) //coulombic Dir bc
+      value = coulomb_boundary_conditions (node.pos[0], node.pos[1], node.pos[2]);
+    else if (bc == 3) //analytic Dir bc for a sphere of R = 2AA and q=1
+      value = analytic_solution (node.pos[0], node.pos[1], node.pos[2]);
 
-    for (auto const & ibc : bcells) {
-      auto cella = ibc.first;
-      auto lato = ibc.second;
-      bcs.push_back (std::make_tuple (cella, lato,
-      [] (double x, double y, double z) {
-        return 0;
-      }));
-    }
-
-    bim3a_dirichlet_bc (tmsh, bcs, *A, *rhs);
+    (*rhs)[node.row] = node.diagonal * value;
   }
 
-  if (bc == 2) { //coulombic Dir bc
-    for (auto const & ibc : bcells) {
-      auto cella = ibc.first;
-      auto lato = ibc.second;
-      bcs.push_back (std::make_tuple (cella, lato,
-      [&] (double x, double y, double z) {
-        return coulomb_boundary_conditions (x,y,z);
-      }));
-    }
-
-    bim3a_dirichlet_bc (tmsh, bcs, *A, *rhs);
-  }
-
-  if (bc == 3) { //analytic Dir bc for a sphere of R = 2AA and q=1
-    for (auto const & ibc : bcells) {
-      auto cella = ibc.first;
-      auto lato = ibc.second;
-      bcs.push_back (std::make_tuple (cella, lato,
-      [&] (double x, double y, double z) {
-        return analytic_solution (x,y,z);
-      }));
-    }
-
-    bim3a_dirichlet_bc (tmsh, bcs, *A, *rhs);
-  }
-
-  if (size > 1) {
-    A->assemble ();
+  if (size > 1)
     rhs->assemble ();
-  }
-
-  // std::cout << "\nMatrix and rhs assembled!"<< std::endl;
-
-  //CSR
-  std::vector<double> vals;
-  std::vector<int> irow, jcol;
-
-
-  (*A).csr (vals, jcol, irow);
 
   // lis RHS
   LIS_INT i, is, ie, ln;
@@ -1980,30 +1996,6 @@ poisson_boltzmann::lis_compute_electric_potential (ray_cache_t & ray_cache)
   lis_vector_create (LIS_COMM_WORLD, &phi_lis);
   lis_vector_set_size (phi_lis, ln, 0);
   lis_vector_get_range (phi_lis, &is, &ie);
-
-  // lis MATRIX
-  LIS_INT n, nnz; //n: matrix dim ; nnz: numb of non zero elems
-  LIS_INT *index; //array of integer containing the col index of non zero elems
-  LIS_INT *ptr; //array of integer with starting points of rows
-  LIS_SCALAR *value; //array of double stores non-zero elements of matrix A along the row
-  LIS_MATRIX A_lis; //array of integer containing the col index of non zero elems
-
-  nnz = (*A).owned_nnz ();
-  n = tmsh.num_owned_nodes ();
-
-  A.reset ();
-
-  lis_matrix_create (LIS_COMM_WORLD, &A_lis);
-
-  lis_matrix_set_size (A_lis, n, 0);
-  ptr = &irow[0];
-  index = &jcol[0];
-  value = &vals[0];
-
-  lis_matrix_set_csr (nnz, ptr, index, value, A_lis);
-
-
-  lis_matrix_assemble (A_lis);
 
   //Solve linear system
   LIS_SOLVER solver;
@@ -2517,9 +2509,6 @@ poisson_boltzmann::energy (ray_cache_t & ray_cache)
   double distance = 0.0;
   const size_t num_atoms = charge_atoms_tmp.size();
 
-  std::vector<double> ().swap (charge_atoms);
-  std::vector<std::array<double,3>> ().swap (pos_atoms);
-
   // Coulomb energy
   if (calc_coulombic == 1) {
     const double den_in = 1.0 / eps_in;
@@ -2789,9 +2778,6 @@ poisson_boltzmann::energy_fast (ray_cache_t & ray_cache)
   double dx, dy, dz;
   double distance = 0.0;
   const size_t num_atoms = charge_atoms_tmp.size();
-
-  std::vector<double> ().swap (charge_atoms);
-  std::vector<std::array<double,3>> ().swap (pos_atoms);
 
   // Coulomb energy
   if (calc_coulombic == 1) {

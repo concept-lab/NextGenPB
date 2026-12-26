@@ -152,7 +152,8 @@ main (int argc, char **argv)
     else
       std::cout << "Neumann";
 
-    pb.lis_compute_electric_potential (ray_cache);
+    pb.lis_assemble (ray_cache);
+    pb.lis_solve_potential ();
   } else {
     std::cerr << "Invalid linear solver selected: '" << pb.linear_solver_name
               << "'. NextGenPB Lite supports only 'lis'." << std::endl;
@@ -163,9 +164,6 @@ main (int argc, char **argv)
   std::cout << "============================================\n";
 
   TOC ("Compute numerical solution");
-
-  // The local refinement and the Coulombic boundary conditions need the atoms.
-  std::vector<NS::Atom> ().swap (pb.atoms);
 
   if (pb.atoms_write == 1) {
     TIC ();

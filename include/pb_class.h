@@ -21,6 +21,7 @@
 #define HAVE_PB_CLASS_H
 
 #include <bim_timing.h>
+#include <lis.h>
 #include <tmesh_3d.h>
 
 #define TIC() { tic (); }
@@ -176,6 +177,20 @@ struct
 
   std::unique_ptr<distributed_vector> phi;
   std::unique_ptr<distributed_vector> rho_fixed;
+  std::unique_ptr<distributed_vector> vol_patch;
+
+  /// Node with a Dirichlet condition and the diagonal of its matrix row.
+  struct bc_node_t {
+    int row;
+    double diagonal;
+    std::array<double, 3> pos;
+  };
+  std::vector<bc_node_t> bc_nodes;
+
+  // LIS matrix, stored in the CSR arrays below.
+  LIS_MATRIX A_lis;
+  std::vector<double> vals;
+  std::vector<int> irow, jcol;
   // std::unique_ptr<distributed_vector> rhs;
 
   static constexpr
@@ -719,8 +734,13 @@ struct
   void
   export_p4est ();
 
+  /// Build everything in the linear system that does not depend on the charges.
   void
-  lis_compute_electric_potential (ray_cache_t & ray_cache);
+  lis_assemble (ray_cache_t & ray_cache);
+
+  /// Solve for the potential of the current atom charges.
+  void
+  lis_solve_potential ();
 
   int
   classifyCube (tmesh_3d::quadrant_iterator& quadrant,double isolevel);

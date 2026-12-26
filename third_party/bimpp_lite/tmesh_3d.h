@@ -368,6 +368,16 @@ public:
   end_quadrant_sweep ()
   { return quadrant_iterator (); };
 
+  /// Decides whether to refine a quadrant, given its level and the
+  /// coordinates of its lower and upper corners.
+  using refine_criterion =
+    std::function<bool (int level, const double *lo, const double *hi)>;
+
+  /// Refine recursively where fun is true and balance once. As fun only
+  /// sees the geometry, no numbering is built between levels.
+  void
+  refine_recursive (const refine_criterion &fun);
+
   /// Mark quadrants for refinement based on fun.
   void
   set_refine_marker

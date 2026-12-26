@@ -1331,31 +1331,23 @@ poisson_boltzmann::init_tmesh_with_refine_scale ()
 void
 poisson_boltzmann::init_tmesh_with_refine_box_scale ()
 {
+  tmsh.refine_recursive ([this] (int level, const double *lo, const double *hi) -> bool {
+    if (level < outlevel)
+      return true;
 
-  for (auto i = 0; i < outlevel; ++i) {
-    tmsh.set_refine_marker (uniform_refinement);
-    tmsh.refine (0, 1);
-  }
-
-  auto refinement = [this]
-  (tmesh_3d::quadrant_iterator q) -> int {
-    int currentlevel = static_cast<int> (q->the_quadrant->level);
-
-    if (currentlevel >= this->scale_level)
-      return 0;
+    if (level >= scale_level)
+      return false;
 
     // Test for overlap, as cells larger than the box may have no corner inside it.
-    for (int d = 0; d < 3; ++d)
-      if (q->p (d, 7) < this->l_box[d] || q->p (d, 0) > this->r_box[d])
-        return 0;
+    // The tolerance keeps roundoff from deciding whether cells touching a face count.
+    for (int d = 0; d < 3; ++d) {
+      const double tol = 1.e-6 * (hi[d] - lo[d]);
+      if (hi[d] < l_box[d] - tol || lo[d] > r_box[d] + tol)
+        return false;
+    }
 
-    return 1;
-  };
-
-  for (auto i = 0; i < scale_level; ++i) {
-    tmsh.set_refine_marker (refinement);
-    tmsh.refine (0, 1);
-  }
+    return true;
+  });
 }
 
 bool

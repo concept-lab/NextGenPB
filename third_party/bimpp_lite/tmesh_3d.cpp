@@ -421,8 +421,14 @@ tmesh_3d::quadrant_t::begin_neighbor_sweep ()
 {
   neighbor_iterator ni;
 
-  if (this->the_tmesh->mesh == nullptr)
+  if (this->the_tmesh->lnodes == nullptr)
     this->the_tmesh->update ();
+
+  // Only the neighbor sweeps need the mesh, so it is built on demand.
+  if (this->the_tmesh->mesh == nullptr)
+    this->the_tmesh->mesh =
+      p8est_mesh_new (this->the_tmesh->p8est, this->the_tmesh->ghost,
+		      P8EST_CONNECT_EDGE);
 
   p8est_mesh_face_neighbor_init (ni.face_neighbor,
 				 this->the_tmesh->p8est,
@@ -482,7 +488,7 @@ tmesh_3d::quadrant_t::gt (tmesh_3d::idx_t i)
 {
   if (! is_ghost)
     {
-      if (the_tmesh->mesh == nullptr)
+      if (the_tmesh->lnodes == nullptr)
 	the_tmesh->update ();
 
       return p8est_lnodes_global_index
@@ -645,7 +651,7 @@ tmesh_3d::quadrant_iterator::reset ()
 tmesh_3d::quadrant_iterator
 tmesh_3d::begin_quadrant_sweep ()
 {
-  if (this->mesh == nullptr)
+  if (this->lnodes == nullptr)
     this->update ();
 
   quadrant_iterator qi (&current_quadrant);
@@ -710,6 +716,47 @@ tmesh_3d::refine (int recursive, int partforcoarsen, int balance)
   ghost = nullptr;
 }
 
+static const tmesh_3d::refine_criterion *current_criterion = nullptr;
+
+static int
+refine_criterion_callback (p8est_t *p8, p4est_topidx_t tt,
+			   p8est_quadrant_t *q)
+{
+  const p4est_qcoord_t len = P8EST_QUADRANT_LEN (q->level);
+  double lo[3], hi[3];
+
+  p8est_qcoord_to_vertex (p8->connectivity, tt, q->x, q->y, q->z, lo);
+  p8est_qcoord_to_vertex (p8->connectivity, tt,
+			  q->x + len, q->y + len, q->z + len, hi);
+
+  return (*current_criterion) (q->level, lo, hi);
+}
+
+static void
+clear_user_data (p8est_t *p8, p4est_topidx_t tt, p8est_quadrant_t *q)
+{ *static_cast<tmesh_3d::data_t *> (q->p.user_data) = {}; }
+
+void
+tmesh_3d::refine_recursive (const refine_criterion &fun)
+{
+  current_criterion = &fun;
+  p8est_refine_ext (p8est, 1, -1, refine_criterion_callback,
+		    clear_user_data, nullptr);
+  current_criterion = nullptr;
+
+  p8est_balance_ext (p8est, P8EST_CONNECT_EDGE, clear_user_data, nullptr);
+  p8est_partition (p8est, 0, nullptr);
+
+  if (! (lnodes == nullptr)) p8est_lnodes_destroy (lnodes);
+  lnodes = nullptr;
+
+  if (! (mesh == nullptr)) p8est_mesh_destroy (mesh);
+  mesh = nullptr;
+
+  if (! (ghost == nullptr)) p8est_ghost_destroy (ghost);
+  ghost = nullptr;
+}
+
 void
 tmesh_3d::metrics_refine (idx_t max_elems)
 {
@@ -755,7 +802,6 @@ tmesh_3d::update ()
 {
   ghost  = p8est_ghost_new  (p8est, P8EST_CONNECT_FULL);
   lnodes = p8est_lnodes_new (p8est, ghost, 1);
-  mesh   = p8est_mesh_new   (p8est, ghost, P8EST_CONNECT_EDGE);
 
   update_ghosts ();
 }

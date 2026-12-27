@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstdio>
 #include <algorithm>
+#include <numeric>
 #include <sstream>
 #include <fstream>
 #include <stdio.h>
@@ -1898,107 +1899,189 @@ poisson_boltzmann::export_p4est ()
 void
 poisson_boltzmann::lis_assemble (ray_cache_t & ray_cache)
 {
-  const int rank = 0;
-  const int size = 1;
+  const int n = tmsh.num_owned_nodes ();
+  const auto & eps = epsilon_nodes->get_owned_data ();
+  const auto & react = reaction_nodes->get_owned_data ();
 
-  // diffusion
-  double eps_in = 4.0*pi*e_0*e_in*kb*T*Angs/ (e*e); //adim e_in
-  double eps_out = 4.0*pi*e_0*e_out*kb*T*Angs/ (e*e); //adim e_out
-
-  /////////////////////////////////////////////////////////
-  //reactions
-  double C_0 = 1.0e3*N_av*ionic_strength; //Bulk concentration of monovalent species
-  double k2 = 2.0*C_0*Angs*Angs*e*e/ (e_0*e_out*kb*T);
-
-  std::unique_ptr<distributed_vector> ones =
-    std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
-  ones->get_owned_data ().assign (tmsh.num_owned_nodes (), 1.0);
-
-  std::vector<double> const_ones (tmsh.num_local_quadrants (), 1.0);
-
-  vol_patch = std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
-
-  bim3a_rhs (tmsh, const_ones, *ones, *vol_patch);
+  vol_patch = std::make_unique<distributed_vector> (n);
+  auto & volumes = vol_patch->get_owned_data ();
 
   search_points ();
 
-  //////////////////////////////////////////////////////////////////
-  auto func_frac = [&] (tmesh_3d::quadrant_iterator& quadrant) {
-    return cube_fraction_intersection (quadrant,ray_cache);
+  // The matrix is symmetric: store its diagonal and, for each row, a linked list
+  // with the entries to the left of the diagonal.
+  struct entry_t {
+    int col, next;
+    double value;
+  };
+  std::vector<double> diagonal (n, 0.0);
+  std::vector<int> head (n, -1);
+  std::vector<entry_t> entries;
+  entries.reserve (4 * static_cast<size_t> (n));
+
+  auto add = [&] (int row, int col, double value) {
+    if (row < col)
+      std::swap (row, col);
+
+    int k = head[row];
+
+    while (k >= 0 && entries[k].col != col)
+      k = entries[k].next;
+
+    if (k >= 0)
+      entries[k].value += value;
+    else {
+      entries.push_back ({col, head[row], value});
+      head[row] = entries.size () - 1;
+    }
   };
 
-  std::unique_ptr<distributed_sparse_matrix> A =
-    std::make_unique<distributed_sparse_matrix> ();
-  A->set_ranges (tmsh.num_owned_nodes ());
-  std::unique_ptr<distributed_vector> rhs =
-    std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
+  if (bc == 1 && std::fabs (pot_bc) > 1.e-5) //check if the potential at the boundary is ~0
+    std::cerr << "[WARNING] Boundary conditions may be inaccurate!!\n";
 
-  bim3a_laplacian_frac (tmsh, *epsilon_nodes, *A, func_frac);
+  std::vector<char> on_boundary (n, 0);
 
+  for (auto quadrant = tmsh.begin_quadrant_sweep ();
+       quadrant != tmsh.end_quadrant_sweep ();
+       ++quadrant) {
+    const auto quad_idx = quadrant->get_forest_quad_idx ();
+    const auto frac = cube_fraction_intersection (quadrant, ray_cache);
 
-  if (stern_layer_surf == 1) { //se c'è lo stern leyer
-    bim3a_reaction (tmsh, reaction, *ones, *A);
-  } else {
-    bim3a_reaction_frac (tmsh, (*reaction_nodes), *ones, *A, func_frac);
+    // A hanging node is shared equally among its parents.
+    std::array<int, 8> num_rows;
+    std::array<std::array<int, 4>, 8> rows;
+    std::array<double, 8> eps_loc;
+
+    for (int i = 0; i < 8; ++i) {
+      if (! quadrant->is_hanging (i)) {
+        num_rows[i] = 1;
+        rows[i][0] = quadrant->gt (i);
+        eps_loc[i] = eps[rows[i][0]];
+      } else {
+        num_rows[i] = quadrant->num_parents (i);
+        eps_loc[i] = 0.0;
+
+        for (int r = 0; r < num_rows[i]; ++r) {
+          rows[i][r] = quadrant->gparent (r, i);
+          eps_loc[i] += eps[rows[i][r]] / num_rows[i];
+        }
+      }
+    }
+
+    std::array<double, 3> h;
+
+    for (int d = 0; d < 3; ++d)
+      h[d] = quadrant->p (d, 7) - quadrant->p (d, 0);
+
+    // Sides of the part of the cell assigned to each node in the reaction term.
+    std::array<std::array<double, 3>, 8> h_loc;
+    h_loc.fill (h);
+    std::array<double, 8> diag_loc = {};
+
+    for (int edge = 0; edge < 12; ++edge) {
+      const int d = edge_axis[edge];
+      const int a = edge2nodes[2 * edge];
+      const int b = edge2nodes[2 * edge + 1];
+      const double eps_edge = 1.0 / (frac[edge] / eps_loc[a] + (1 - frac[edge]) / eps_loc[b]);
+      const double value = eps_edge * 0.25 * h[d == 2 ? 1 : 2] * h[d == 0 ? 1 : 0] / h[d];
+
+      diag_loc[a] += value;
+      diag_loc[b] += value;
+
+      const double shared = value / (num_rows[a] * num_rows[b]);
+
+      for (int r = 0; r < num_rows[a]; ++r)
+        for (int c = 0; c < num_rows[b]; ++c)
+          if (rows[a][r] == rows[b][c])
+            diagonal[rows[a][r]] -= 2 * shared;
+          else
+            add (rows[a][r], rows[b][c], -shared);
+
+      if (stern_layer_surf != 1) {
+        h_loc[a][d] *= 1.0 + (frac[edge] - 0.5);
+        h_loc[b][d] *= 1.0 - (frac[edge] - 0.5);
+      }
+    }
+
+    for (int i = 0; i < 8; ++i) {
+      const double delta = stern_layer_surf == 1 ? reaction[quad_idx] : react[quadrant->gt (i)];
+      const double value = delta * h_loc[i][0] * h_loc[i][1] * h_loc[i][2] / 8 / num_rows[i];
+
+      for (int r = 0; r < num_rows[i]; ++r) {
+        diagonal[rows[i][r]] += value + diag_loc[i] / (num_rows[i] * num_rows[i]);
+
+        for (int c = 0; c < r; ++c)
+          add (rows[i][r], rows[i][c], diag_loc[i] / (num_rows[i] * num_rows[i]));
+
+        volumes[rows[i][r]] += h[0] * h[1] * h[2] / 8 / num_rows[i];
+      }
+    }
+
+    // The boundary values depend on the charges, so only the nodes are stored here.
+    if (bc >= 1 && bc <= 3)
+      for (int face = 0; face < 6; ++face)
+        for (const auto i : quadrant->ef (face)) {
+          const int row = quadrant->gt (i);
+
+          if (! on_boundary[row]
+              && std::find (bcells.begin (), bcells.end (),
+                            std::make_pair (quadrant->get_tree_idx (), face)) != bcells.end ()) {
+            on_boundary[row] = 1;
+            bc_nodes.push_back ({row, 0.0, {quadrant->p (0, i), quadrant->p (1, i), quadrant->p (2, i)}});
+          }
+        }
   }
 
   reaction_nodes.reset ();
-  ones.reset ();
-  std::vector<double> ().swap (const_ones);
   std::vector<double> ().swap (reaction);
   std::vector<double> ().swap (marker);
 
-  // Set boundary conditions.
-  dirichlet_bcs3_quad bcs;
+  for (auto & node : bc_nodes)
+    node.diagonal = diagonal[node.row] *= 1e16;
 
-  if (bc == 1 && std::fabs (pot_bc) > 1.e-5 && rank == 0) //check if the potential at the boundary is ~0
-    std::cerr << "[WARNING] Boundary conditions may be inaccurate!!\n";
+  //CSR, whose columns are sorted as the rows are visited in order
+  irow.assign (n + 1, 0);
 
-  if (bc >= 1 && bc <= 3) {
-    // The boundary values depend on the charges, so only the nodes are stored here.
-    for (auto const & ibc : bcells) {
-      bcs.push_back (std::make_tuple (ibc.first, ibc.second,
-      [&] (tmesh_3d::quadrant_iterator quadrant, tmesh_3d::idx_t i) {
-        bc_nodes.push_back ({quadrant->gt (i), 0.0, {quadrant->p (0, i), quadrant->p (1, i), quadrant->p (2, i)}});
-        return 0.0;
-      }));
+  for (int row = 0; row < n; ++row) {
+    ++irow[row + 1];
+
+    for (int k = head[row]; k >= 0; k = entries[k].next) {
+      ++irow[row + 1];
+      ++irow[entries[k].col + 1];
     }
-
-    bim3a_dirichlet_bc (tmsh, bcs, *A, *rhs);
-
-    for (auto & node : bc_nodes)
-      node.diagonal = (*A)[node.row][node.row];
   }
 
-  if (size > 1)
-    A->assemble ();
+  std::partial_sum (irow.begin (), irow.end (), irow.begin ());
+  jcol.resize (irow[n]);
+  vals.resize (irow[n]);
+  std::vector<int> last (irow.begin (), irow.end () - 1);
 
-  // std::cout << "\nMatrix and rhs assembled!"<< std::endl;
+  for (int row = 0; row < n; ++row) {
+    const int first = last[row];
 
-  //CSR
-  (*A).csr (vals, jcol, irow);
+    for (int k = head[row]; k >= 0; k = entries[k].next) {
+      const auto & entry = entries[k];
+      int pos = last[row]++;
+
+      for (; pos > first && jcol[pos - 1] > entry.col; --pos) {
+        jcol[pos] = jcol[pos - 1];
+        vals[pos] = vals[pos - 1];
+      }
+
+      jcol[pos] = entry.col;
+      vals[pos] = entry.value;
+      jcol[last[entry.col]] = row;
+      vals[last[entry.col]++] = entry.value;
+    }
+
+    jcol[last[row]] = row;
+    vals[last[row]++] = diagonal[row];
+  }
 
   // lis MATRIX
-  LIS_INT n, nnz; //n: matrix dim ; nnz: numb of non zero elems
-  LIS_INT *index; //array of integer containing the col index of non zero elems
-  LIS_INT *ptr; //array of integer with starting points of rows
-  LIS_SCALAR *value; //array of double stores non-zero elements of matrix A along the row
-
-  nnz = (*A).owned_nnz ();
-  n = tmsh.num_owned_nodes ();
-
-  A.reset ();
-
   lis_matrix_create (LIS_COMM_WORLD, &A_lis);
-
   lis_matrix_set_size (A_lis, n, 0);
-  ptr = &irow[0];
-  index = &jcol[0];
-  value = &vals[0];
-
-  lis_matrix_set_csr (nnz, ptr, index, value, A_lis);
-
-
+  lis_matrix_set_csr (irow.back (), irow.data (), jcol.data (), vals.data (), A_lis);
   lis_matrix_assemble (A_lis);
 }
 

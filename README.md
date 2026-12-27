@@ -99,6 +99,10 @@ with prepare("data/UNITSPHERE.pqr", options=options) as system:
         print(system.solve(charges).polarization_energy)
 ```
 
+With `PBOptions(linear_solver="mixed")`, `system.solve_many(charge_sets)` solves all of them together, which
+is faster than one by one. This solver iterates in single precision, but the residual is computed in double
+precision and always ends below `tolerance`. The default solver is LIS, set up with `solver_options`.
+
 `system.reload(options)` prepares it again after a change in the options or in the file with the molecule. It
 is faster than a new `prepare`, as the surface is kept if the atoms and the surface parameters are the same.
 

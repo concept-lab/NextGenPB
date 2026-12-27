@@ -78,6 +78,10 @@ class PBOptions:
     number_of_threads: int = 1
 
     # [algorithm]
+    # "lis", or the faster "mixed", which ignores solver_options
+    linear_solver: str = "lis"
+    # 1-norm of the residual at which the mixed solver stops
+    tolerance: float = 1e-4
     solver_options: str = (
         "-p ssor -ssor_omega 0.54 -i cg -tol 1.e-2 -print 2 -conv_cond 2 -tol_w 0"
     )
@@ -153,7 +157,8 @@ class PBOptions:
             "[../]",
             "",
             "[algorithm]",
-            "linear_solver = lis",
+            f"linear_solver = {self.linear_solver}",
+            f"tolerance = {self.tolerance}",
             f"solver_options = {escaped_solver_opts}",
             "[../]",
             "",

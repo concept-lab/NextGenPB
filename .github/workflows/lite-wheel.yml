@@ -77,3 +77,32 @@ jobs:
           name: nextgenpb-lite-manylinux_2_28_x86_64
           path: dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: nextgenpb-lite-manylinux_2_28_x86_64
+          path: wheelhouse
+      - name: Verify the public wheel against the tested artifact
+        run: |
+          docker run --rm -w /check -e TMPDIR=/check -e VERSION="${GITHUB_REF_NAME#lite-v}" \
+            -v "$PWD/wheelhouse:/wheels:ro" -v "$PWD/tests:/tests:ro" -v "$PWD/data:/data:ro" \
+            python:3.14-slim-bookworm bash -ec '
+              hash=$(sha256sum /wheels/*.whl | cut -d" " -f1)
+              echo "nextgenpb-lite==$VERSION --hash=sha256:$hash" > requirements.txt
+              for attempt in {1..10}; do
+                python -m pip install --no-cache-dir --only-binary=:all: --require-hashes -r requirements.txt && break
+                if [ "$attempt" = 10 ]; then exit 1; fi
+                sleep 15
+              done
+              python -m pip check
+              python -m pip install pytest==8.4.2
+              python -m pytest -q -p no:cacheprovider /tests/test_nextgenpb_lite.py
+            '

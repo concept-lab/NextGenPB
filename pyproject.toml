@@ -29,7 +29,6 @@ classifiers = [
 
 [project.urls]
 Source = "https://github.com/concept-lab/NextGenPB/tree/lite-v1.0.0"
-Issues = "https://github.com/concept-lab/NextGenPB/issues"
 
 [project.optional-dependencies]
 vtu = ["numpy", "vtk"]

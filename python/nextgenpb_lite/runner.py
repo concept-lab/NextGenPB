@@ -128,6 +128,10 @@ def _setup(
         cmd.extend(extra_args)
 
     env = os.environ.copy()
+    # Keep the thread manager loaded by TBB from reading the topology of all the CPUs
+    # at startup, which takes 80 ms with 256 CPUs. It is not needed.
+    env.setdefault("TCM_ENABLE", "0")
+    env.setdefault("HWLOC_SYNTHETIC", "pu:1")
     if omp_num_threads is not None:
         env["OMP_NUM_THREADS"] = str(omp_num_threads)
     return cmd, run_dir, env

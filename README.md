@@ -99,6 +99,9 @@ with prepare("data/UNITSPHERE.pqr", options=options) as system:
         print(system.solve(charges).polarization_energy)
 ```
 
+`system.reload(options)` prepares it again after a change in the options or in the file with the molecule. It
+is faster than a new `prepare`, as the surface is kept if the atoms and the surface parameters are the same.
+
 # Documentation & Tutorials
 ---
 

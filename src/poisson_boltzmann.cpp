@@ -55,20 +55,16 @@ void
 save_ray_cache (nlohmann::json& j, const std::map<std::array<double, 2>, crossings_t, map_compare>& r);
 
 
-int
-main (int argc, char **argv)
+// Solves the system in the input files. Returns -1 if they must be read again.
+static int
+solve_system (int argc, char **argv, ray_cache_t & ray_cache)
 {
-  lis_initialize (&argc, &argv);
-
   poisson_boltzmann pb;
-  ray_cache_t ray_cache;
 
   pb_global = (void *) (&pb);
 
-  if (pb.parse_options (argc, argv)) {
-    lis_finalize ();
+  if (pb.parse_options (argc, argv))
     return 1;
-  }
 
   {
     std::ifstream inputfile (pb.pqrfilename);
@@ -139,7 +135,8 @@ main (int argc, char **argv)
 
   TOC ("create element markers");
 
-  ray_cache.ns->clean();
+  if (!pb.serve)
+    ray_cache.ns->clean();
 
   TIC ();
 
@@ -158,13 +155,13 @@ main (int argc, char **argv)
   } else {
     std::cerr << "Invalid linear solver selected: '" << pb.linear_solver_name
               << "'. NextGenPB Lite supports only 'lis'." << std::endl;
-    lis_finalize ();
     return 1;
   }
 
   TOC ("Assemble linear system");
 
   // With --serve, solve for each line of charges read from the standard input.
+  // An empty line prepares the system again from the updated input files.
   do {
     if (pb.serve) {
       std::cout << "[ngpb-lite ready]" << std::endl;
@@ -196,11 +193,15 @@ main (int argc, char **argv)
     }
   } while (pb.serve);
 
-  if (!pb.phi) {
-    // The input ended before any charges.
-    lis_finalize ();
+  lis_matrix_unset (pb.A_lis);
+  lis_matrix_destroy (pb.A_lis);
+
+  if (pb.serve && std::cin)
+    return -1;
+
+  // The input ended before any charges.
+  if (!pb.phi)
     return 0;
-  }
 
   if (pb.surf_write == 1) {
     TIC ();
@@ -245,10 +246,24 @@ main (int argc, char **argv)
   std::cout << std::endl;
   print_timing_report ();
 
-  lis_finalize ();
-
   return 0;
+}
 
+
+int
+main (int argc, char **argv)
+{
+  lis_initialize (&argc, &argv);
+
+  ray_cache_t ray_cache;
+  int status;
+
+  do
+    status = solve_system (argc, argv, ray_cache);
+  while (status < 0);
+
+  lis_finalize ();
+  return status;
 }
 
 

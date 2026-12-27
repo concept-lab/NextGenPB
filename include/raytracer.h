@@ -48,6 +48,7 @@ struct
   std::unique_ptr<NS::NanoShaper> ns;
   // NS::NanoShaper ns;
   int ns_dir = -1; //direction NanoShaper is ready to trace
+  std::vector<double> surface_key; //atoms and parameters of the surface in ns
   double l_c[3] = {0, 0, 0};
   double r_c[3] = {0, 0, 0};
   // int num_req_rays = 0;

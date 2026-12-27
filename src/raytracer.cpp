@@ -225,6 +225,23 @@ ray_cache_t::init_analytical_surf_ns (const std::vector<NS::Atom> & atoms, const
                                       const double & surf_param, const double & stern_layer, const unsigned & num_threads,
                                       double* l_cr, double* r_cr, double scale, bool trace_grid, const std::string* configFile)
 {
+  std::vector<double> key {(double) surf_type, surf_param, stern_layer, scale, (double) trace_grid};
+  key.insert (key.end (), l_cr, l_cr + 3);
+  key.insert (key.end (), r_cr, r_cr + 3);
+
+  for (const NS::Atom & a : atoms)
+    key.insert (key.end (), {a.pos[0], a.pos[1], a.pos[2], a.radius});
+
+  // Keep the surface and the rays of the previous system if they are the same.
+  if (key == surface_key)
+    return;
+
+  surface_key = std::move (key);
+  rays = {};
+
+  if (ns)
+    ns->clean ();
+
   ns = std::make_unique<NS::NanoShaper> (atoms, surf_type, surf_param, stern_layer, num_threads,configFile);
   // set here a consistent grid scale
   ns->setConfig<double> ("Grid_scale", scale);

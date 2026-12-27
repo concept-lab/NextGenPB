@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -191,3 +192,30 @@ def test_prepared_system_matches_separate_runs(tmp_path: Path) -> None:
         with pytest.raises(subprocess.CalledProcessError) as error:
             system.solve([1.0])
         assert "Expected 2 numeric charges" in error.value.stderr
+
+
+def test_reloaded_system_matches_separate_runs(tmp_path: Path) -> None:
+    atom = "ATOM  {0:5d}  X    X     1    {1:9.3f}   0.000    0.000  {2:.3f} 1.500\n"
+    pqr = tmp_path / "pair.pqr"
+    mesh = dict(mesh_shape=3, scale=2.0, perfil2=0.2, refine_radii=(4, 8, 12))
+    graded = PBOptions(filename=str(pqr), calc_energy=1, atoms_write=1, **mesh)
+    uniform = PBOptions(filename=str(pqr), calc_energy=1, atoms_write=1)
+    skin = replace(graded, surface_type=1, surface_parameter=0.45)
+
+    system = None
+    for charges, options in (
+        ((1.0, 0.0), graded),
+        ((0.0, 1.0), graded),
+        ((0.0, 1.0), uniform),
+        ((0.0, 1.0), skin),
+    ):
+        pqr.write_text("".join(atom.format(i + 1, 12.0 * i, q) for i, q in enumerate(charges)))
+        if system is None:
+            system = prepare(options=options, workdir=tmp_path / "open", omp_num_threads=1)
+        else:
+            system.reload(options)
+        res = system.solve(charges)
+        ref = run(options=options, workdir=tmp_path / "ref", omp_num_threads=1)
+        assert res.num_quadrants == ref.num_quadrants
+        assert res.polarization_energy == pytest.approx(ref.polarization_energy, rel=1e-4)
+    system.close()

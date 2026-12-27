@@ -1180,7 +1180,7 @@ poisson_boltzmann::read_charges (std::istream &input)
 {
   std::string line;
 
-  if (!std::getline (input, line))
+  if (!std::getline (input, line) || line.empty ())
     return false;
 
   std::istringstream values (line);

@@ -243,13 +243,27 @@ class PreparedSystem:
         Output files are overwritten by the next call. Surface and map files, and
         the timings, are only written when the system is closed.
         """
+        self._send(" ".join(repr(float(q)) for q in charges))
+        output = self._preparation + self._read()
+        return _result(0, output, self._stderr.read_text(), self.workdir)
+
+    def reload(self, options: PBOptions | None = None) -> None:
+        """Prepare the system again, after changing its molecule file or options.
+
+        The surface is kept if the atoms and its parameters are the same, as when only
+        the atoms with charge, around which the mesh is refined, change.
+        """
+        if options is not None:
+            options.write(self.workdir / "options.prm")
+        self._send("")
+        self._preparation = self._read()
+
+    def _send(self, line: str) -> None:
         try:
-            self._proc.stdin.write(" ".join(repr(float(q)) for q in charges) + "\n")
+            self._proc.stdin.write(line + "\n")
             self._proc.stdin.flush()
         except BrokenPipeError:
             pass  # _read reports why the process ended
-        output = self._preparation + self._read()
-        return _result(0, output, self._stderr.read_text(), self.workdir)
 
     def close(self) -> None:
         """End the process and free its memory."""

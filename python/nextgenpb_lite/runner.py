@@ -243,9 +243,26 @@ class PreparedSystem:
         Output files are overwritten by the next call. Surface and map files, and
         the timings, are only written when the system is closed.
         """
-        self._send(" ".join(repr(float(q)) for q in charges))
-        output = self._preparation + self._read()
-        return _result(0, output, self._stderr.read_text(), self.workdir)
+        return self.solve_many([charges])[0]
+
+    def solve_many(self, charge_sets: Iterable[Iterable[float]]) -> list[PBResult]:
+        """Solve for several sets of charges, as :meth:`solve` does for one.
+
+        The mixed solver takes less time to solve them together than one by one. The
+        potentials on the atoms are written to a file for each set.
+        """
+        sets = [" ".join(repr(float(q)) for q in charges) for charges in charge_sets]
+        if not sets:
+            return []
+        self._send(";".join(sets))
+        results = []
+        for i in range(len(sets)):
+            output = self._preparation + self._read()
+            result = _result(0, output, self._stderr.read_text(), self.workdir)
+            if i and "phi_on_atoms" in result.output_files:
+                result.output_files["phi_on_atoms"] = self.workdir / f"phi_on_atoms_{i}.txt"
+            results.append(result)
+        return results
 
     def reload(self, options: PBOptions | None = None) -> None:
         """Prepare the system again, after changing its molecule file or options.

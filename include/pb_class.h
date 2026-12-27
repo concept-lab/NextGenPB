@@ -37,6 +37,7 @@ const double p4esttol = 1 / std::pow (2, P8EST_QMAXLEVEL);
 #include <iostream>
 #include <memory>
 
+#include "mixed_solver.h"
 #include "raytracer.h"
 #include <nanoshaper.h>
 
@@ -69,6 +70,8 @@ struct
   std::vector<NS::Atom> atoms;
   std::vector<std::array<double,3>> pos_atoms;
   std::vector<double> charge_atoms;
+  /// Charges to solve for, with one value per atom.
+  std::vector<std::vector<double>> charge_sets;
   std::vector<double> r_atoms;
   std::vector<int> index_atoms;
 
@@ -138,6 +141,7 @@ struct
   //algorithm:
   std::string linear_solver_name;
   std::string linear_solver_options;
+  double solver_tolerance = 1.e-4; // of the mixed solver
 
   tmesh_3d tmsh;
 
@@ -203,6 +207,7 @@ struct
   LIS_MATRIX A_lis;
   std::vector<double> vals;
   std::vector<int> irow, jcol;
+  std::unique_ptr<mixed_solver_t> mixed_solver;
   // std::unique_ptr<distributed_vector> rhs;
 
   static constexpr
@@ -672,7 +677,7 @@ struct
   write_potential_on_atoms ();
 
   void
-  write_potential_on_atoms_fast ();
+  write_potential_on_atoms_fast (const std::string & filename);
 
   void
   init_tmesh ();
@@ -750,10 +755,14 @@ struct
   void
   export_p4est ();
 
-  /// Replace the atom charges with the next line of the stream, one value per
-  /// atom of the input file. Returns false at the end of the stream.
+  /// Read the sets of charges in the next line of the stream, separated by ';' and
+  /// each with one value per atom of the input file. Returns false if the line is empty or missing.
   bool
   read_charges (std::istream &input);
+
+  /// Replace the charges of all the atoms.
+  void
+  set_charges (const std::vector<double> & charges);
 
   /// Build everything in the linear system that does not depend on the charges.
   void
@@ -762,6 +771,14 @@ struct
   /// Solve for the potential of the current atom charges.
   void
   lis_solve_potential ();
+
+  /// Solve for the potentials of all the sets of charges together.
+  std::vector<std::vector<double>>
+  mixed_solve_potentials ();
+
+  /// Build the right-hand side for the current atom charges.
+  void
+  assemble_rhs (double * rhs);
 
   int
   classifyCube (tmesh_3d::quadrant_iterator& quadrant,double isolevel);

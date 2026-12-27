@@ -963,6 +963,7 @@ poisson_boltzmann::parse_options (int argc, char **argv)
   const std::string alg_options = "algorithm/";
   linear_solver_name = g2 ( (alg_options + "linear_solver").c_str (), "lis");
   linear_solver_options = g2 ( (alg_options + "solver_options").c_str (), "-p ssor -ssor_omega 0.54 -i cg -tol 1.e-2 -print 2 -conv_cond 2 -tol_w 0");
+  solver_tolerance = g2 ( (alg_options + "tolerance").c_str (), 1.e-4);
 
   const std::string out_options = "output/";
   p4estfilename = g2 ( (out_options + "p4estfilename").c_str (), "poisson_boltzmann_p4est");
@@ -1175,6 +1176,16 @@ poisson_boltzmann::read_atoms_from_class ()
   }
 }
 
+void
+poisson_boltzmann::set_charges (const std::vector<double> & charges)
+{
+  for (size_t i = 0; i < atoms.size (); ++i)
+    atoms[i].charge = charges[i];
+
+  net_charge = std::accumulate (charges.begin (), charges.end (), 0.0);
+  charge_atoms = charges;
+}
+
 bool
 poisson_boltzmann::read_charges (std::istream &input)
 {
@@ -1183,20 +1194,22 @@ poisson_boltzmann::read_charges (std::istream &input)
   if (!std::getline (input, line) || line.empty ())
     return false;
 
-  std::istringstream values (line);
-  std::vector<double> charges {std::istream_iterator<double> (values), {}};
-  charges.resize (charges.size () + num_dummy_atoms, 0.0);
+  std::istringstream sets (line);
+  charge_sets.clear ();
 
-  if (!values.eof () || charges.size () != atoms.size ()) {
-    std::cerr << "Expected " << atoms.size () - num_dummy_atoms << " numeric charges" << std::endl;
-    std::exit (1);
+  while (std::getline (sets, line, ';')) {
+    std::istringstream values (line);
+    std::vector<double> charges {std::istream_iterator<double> (values), {}};
+    charges.resize (charges.size () + num_dummy_atoms, 0.0);
+
+    if (!values.eof () || charges.size () != atoms.size ()) {
+      std::cerr << "Expected " << atoms.size () - num_dummy_atoms << " numeric charges" << std::endl;
+      std::exit (1);
+    }
+
+    charge_sets.push_back (std::move (charges));
   }
 
-  for (size_t i = 0; i < atoms.size (); ++i)
-    atoms[i].charge = charges[i];
-
-  net_charge = std::accumulate (charges.begin (), charges.end (), 0.0);
-  charge_atoms = std::move (charges);
   return true;
 }
 
@@ -2087,7 +2100,7 @@ poisson_boltzmann::lis_assemble (ray_cache_t & ray_cache)
 
 
 void
-poisson_boltzmann::lis_solve_potential ()
+poisson_boltzmann::assemble_rhs (double * rhs)
 {
   const int size = 1;
 
@@ -2150,14 +2163,7 @@ poisson_boltzmann::lis_solve_potential ()
     }
   }
 
-  // lis RHS
-  LIS_INT is, ie;
-  LIS_VECTOR rhs_lis;
-  const LIS_INT ln = tmsh.num_owned_nodes ();
-
-  lis_vector_create (LIS_COMM_WORLD, &rhs_lis);
-  lis_vector_set_size (rhs_lis, ln, 0);
-  double * const rhs = rhs_lis->value;
+  const int ln = tmsh.num_owned_nodes ();
   const double * const rho = rho_fixed->get_owned_data ().data ();
 
   // Same as bim3a_rhs: the density is lumped, but is averaged over the parents at hanging nodes.
@@ -2186,6 +2192,61 @@ poisson_boltzmann::lis_solve_potential ()
 
     rhs[node.row] = node.diagonal * value;
   }
+}
+
+
+std::vector<std::vector<double>>
+poisson_boltzmann::mixed_solve_potentials ()
+{
+  if (! mixed_solver) {
+    std::vector<char> fixed (tmsh.num_owned_nodes (), 0);
+
+    for (auto const & node : bc_nodes)
+      fixed[node.row] = 1;
+
+    mixed_solver = std::make_unique<mixed_solver_t> (irow, jcol, vals, fixed);
+  }
+
+  std::vector<std::vector<double>> rhs, potentials;
+
+  for (auto const & charges : charge_sets) {
+    set_charges (charges);
+    rhs.emplace_back (tmsh.num_owned_nodes ());
+    assemble_rhs (rhs.back ().data ());
+    potentials.emplace_back (rhs.back ().size (), 0.0);
+
+    for (auto const & node : bc_nodes)
+      potentials.back ()[node.row] = rhs.back ()[node.row] / node.diagonal;
+  }
+
+  const bool converged = mixed_solver->solve (rhs, potentials, solver_tolerance);
+
+  std::cout << "\nMixed solver iterations : " << mixed_solver->iterations
+            << "\nMixed solver residual   : " << mixed_solver->residual << std::endl;
+
+  if (! converged) {
+    std::cerr << "The mixed solver stopped at a residual of " << mixed_solver->residual
+              << ", above the tolerance of " << solver_tolerance << std::endl;
+    std::exit (1);
+  }
+
+  return potentials;
+}
+
+
+void
+poisson_boltzmann::lis_solve_potential ()
+{
+  const int size = 1;
+
+  // lis RHS
+  LIS_INT is, ie;
+  LIS_VECTOR rhs_lis;
+  const LIS_INT ln = tmsh.num_owned_nodes ();
+
+  lis_vector_create (LIS_COMM_WORLD, &rhs_lis);
+  lis_vector_set_size (rhs_lis, ln, 0);
+  assemble_rhs (rhs_lis->value);
 
   // lis PHI
   LIS_VECTOR phi_lis;
@@ -2251,9 +2312,9 @@ poisson_boltzmann::lis_solve_potential ()
 
 
 void
-poisson_boltzmann::write_potential_on_atoms_fast ()
+poisson_boltzmann::write_potential_on_atoms_fast (const std::string & filename)
 {
-  std::ofstream phi_atoms ("phi_on_atoms.txt");
+  std::ofstream phi_atoms (filename);
 
   double phi_on_atom;
   double phi_hang_nodes = 0.0;

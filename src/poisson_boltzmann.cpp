@@ -140,8 +140,10 @@ solve_system (int argc, char **argv, ray_cache_t & ray_cache)
 
   TIC ();
 
-  if (pb.linear_solver_name == "lis") {
-    std::cout << "\n== [ Starting numerical solution using LIS ] ==\n";
+  const bool mixed = pb.linear_solver_name == "mixed";
+
+  if (mixed || pb.linear_solver_name == "lis") {
+    std::cout << "\n== [ Starting numerical solution using " << (mixed ? "the mixed solver" : "LIS") << " ] ==\n";
     std::cout << "Selected BCs          : ";
 
     if (pb.bc == 1)
@@ -154,44 +156,67 @@ solve_system (int argc, char **argv, ray_cache_t & ray_cache)
     pb.lis_assemble (ray_cache);
   } else {
     std::cerr << "Invalid linear solver selected: '" << pb.linear_solver_name
-              << "'. NextGenPB Lite supports only 'lis'." << std::endl;
+              << "'. NextGenPB Lite supports only 'lis' and 'mixed'." << std::endl;
     return 1;
   }
 
   TOC ("Assemble linear system");
 
-  // With --serve, solve for each line of charges read from the standard input.
+  pb.charge_sets = {pb.charge_atoms};
+
+  // With --serve, solve for each line read from the standard input, with one or more
+  // sets of charges. The results of each set are followed by a ready message.
   // An empty line prepares the system again from the updated input files.
-  do {
-    if (pb.serve) {
-      std::cout << "[ngpb-lite ready]" << std::endl;
+  if (pb.serve)
+    std::cout << "[ngpb-lite ready]" << std::endl;
 
-      if (!pb.read_charges (std::cin))
-        break;
-    }
+  while (!pb.serve || pb.read_charges (std::cin)) {
+    std::vector<std::vector<double>> potentials;
 
-    TIC ();
-    pb.lis_solve_potential ();
-    std::cout << "============================================\n";
-    TOC ("Compute numerical solution");
-
-    if (pb.atoms_write == 1) {
+    if (mixed) {
       TIC ();
-      pb.write_potential_on_atoms_fast ();
-      TOC ("Write potential on atoms")
+      potentials = pb.mixed_solve_potentials ();
+      std::cout << "============================================\n";
+      TOC ("Compute numerical solution");
     }
 
-    if (pb.calc_energy > 0) {
-      TIC ();
+    for (size_t i = 0; i < pb.charge_sets.size (); ++i) {
+      pb.set_charges (pb.charge_sets[i]);
 
-      if (pb.loc_refinement == 1 || pb.mesh_shape > 2 || (pb.mesh_shape==2 && pb.refine_box==1))
-        pb.energy (ray_cache);
-      else
-        pb.energy_fast (ray_cache);
+      if (mixed) {
+        pb.phi = std::make_unique<distributed_vector> (potentials[i].size ());
+        pb.phi->get_owned_data ().swap (potentials[i]);
+      } else {
+        TIC ();
+        pb.lis_solve_potential ();
+        std::cout << "============================================\n";
+        TOC ("Compute numerical solution");
+      }
 
-      TOC ("Compute energy")
+      if (pb.atoms_write == 1) {
+        TIC ();
+        pb.write_potential_on_atoms_fast (i == 0 ? "phi_on_atoms.txt" : "phi_on_atoms_" + std::to_string (i) + ".txt");
+        TOC ("Write potential on atoms")
+      }
+
+      if (pb.calc_energy > 0) {
+        TIC ();
+
+        if (pb.loc_refinement == 1 || pb.mesh_shape > 2 || (pb.mesh_shape==2 && pb.refine_box==1))
+          pb.energy (ray_cache);
+        else
+          pb.energy_fast (ray_cache);
+
+        TOC ("Compute energy")
+      }
+
+      if (pb.serve)
+        std::cout << "[ngpb-lite ready]" << std::endl;
     }
-  } while (pb.serve);
+
+    if (!pb.serve)
+      break;
+  }
 
   lis_matrix_unset (pb.A_lis);
   lis_matrix_destroy (pb.A_lis);

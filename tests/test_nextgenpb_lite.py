@@ -194,6 +194,56 @@ def test_prepared_system_matches_separate_runs(tmp_path: Path) -> None:
         assert "Expected 2 numeric charges" in error.value.stderr
 
 
+def _potential(result: PBResult) -> list[float]:
+    lines = result.output_files["phi_on_atoms"].read_text().splitlines()
+    return [float(line.split()[-1]) for line in lines]
+
+
+@pytest.mark.parametrize("bc_type", [1, 2])
+def test_mixed_solver_matches_lis(tmp_path: Path, bc_type: int) -> None:
+    pqr = tmp_path / "pair.pqr"
+    atom = "ATOM  {0:5d}  X    X     1    {1:9.3f}   0.000    0.000  1.000 1.500\n"
+    pqr.write_text(atom.format(1, 0.0) + atom.format(2, 2.0))
+    # One of the sets has no charge.
+    charge_sets = [(1.0, 0.0), (-0.3, 0.8), (0.0, 0.0), (0.5, 0.5), (0.0, -1.0), (0.2, 0.1)]
+    lis = PBOptions(
+        filename=str(pqr),
+        bc_type=bc_type,
+        calc_energy=2,
+        atoms_write=1,
+        mesh_shape=3,
+        scale=2.0,
+        perfil2=0.2,
+        refine_radii=(4, 8, 12),
+        solver_options="-p ssor -ssor_omega 0.54 -i cg -tol 1e-6 -conv_cond 2 -tol_w 0",
+    )
+    mixed = replace(lis, linear_solver="mixed", tolerance=1e-7)
+
+    results = []
+    for options in (lis, mixed):
+        workdir = tmp_path / options.linear_solver
+        with prepare(options=options, workdir=workdir, omp_num_threads=1) as system:
+            # Sets are solved in groups of different sizes.
+            results.append([])
+            for size in (3, 5, 6):
+                results[-1] += [
+                    (res, _potential(res)) for res in system.solve_many(charge_sets[:size])
+                ]
+
+    assert len(results[1]) == 14
+    for (ref, phi_ref), (res, phi) in zip(*results):
+        for key in ("net_charge", "polarization_energy", "direct_ionic_energy"):
+            assert getattr(res, key) == pytest.approx(getattr(ref, key), rel=1e-5, abs=1e-6)
+        assert phi == pytest.approx(phi_ref, abs=2e-3)
+
+
+def test_mixed_solver_reports_an_unreachable_tolerance(tmp_path: Path) -> None:
+    options = PBOptions(linear_solver="mixed", tolerance=0.0)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        run(DATA_DIR / "UNITSPHERE.pqr", options=options, workdir=tmp_path, omp_num_threads=1)
+    assert "above the tolerance" in error.value.stderr
+
+
 def test_reloaded_system_matches_separate_runs(tmp_path: Path) -> None:
     atom = "ATOM  {0:5d}  X    X     1    {1:9.3f}   0.000    0.000  {2:.3f} 1.500\n"
     pqr = tmp_path / "pair.pqr"

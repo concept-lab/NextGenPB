@@ -191,6 +191,14 @@ struct
   };
   std::vector<bc_node_t> bc_nodes;
 
+  /// Hanging node of a quadrant, with the volume lumped on each of its parents.
+  struct hanging_node_t {
+    int num_parents;
+    std::array<int, 4> parents;
+    double volume;
+  };
+  std::vector<hanging_node_t> hanging_nodes;
+
   // LIS matrix, stored in the CSR arrays below.
   LIS_MATRIX A_lis;
   std::vector<double> vals;

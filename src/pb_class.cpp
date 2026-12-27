@@ -2123,11 +2123,56 @@ poisson_boltzmann::lis_solve_potential ()
     bim3a_solution_with_ghosts (tmsh, *rho_fixed);
   }
 
-  std::vector<double> const_ones (tmsh.num_local_quadrants (), 1.0);
-  std::unique_ptr<distributed_vector> rhs =
-    std::make_unique<distributed_vector> (tmsh.num_owned_nodes ());
+  // Set on the first solve. Only quadrants with hanging nodes have a face code.
+  if (hanging_nodes.empty ()) {
+    auto quadrant = tmsh.begin_quadrant_sweep ();
 
-  bim3a_rhs (tmsh, const_ones, *rho_fixed, *rhs);
+    for (int iq = 0; iq < tmsh.num_local_quadrants (); ++iq) {
+      if (tmsh.lnodes->face_code[iq] == 0)
+        continue;
+
+      quadrant[iq];
+      const double volume = (quadrant->p (0, 7) - quadrant->p (0, 0)) *
+                            (quadrant->p (1, 7) - quadrant->p (1, 0)) *
+                            (quadrant->p (2, 7) - quadrant->p (2, 0)) / 8;
+
+      for (int ii = 0; ii < 8; ++ii) {
+        if (! quadrant->is_hanging (ii))
+          continue;
+
+        hanging_node_t node {quadrant->num_parents (ii), {}, volume / quadrant->num_parents (ii)};
+
+        for (int jj = 0; jj < node.num_parents; ++jj)
+          node.parents[jj] = quadrant->gparent (jj, ii);
+
+        hanging_nodes.push_back (node);
+      }
+    }
+  }
+
+  // lis RHS
+  LIS_INT is, ie;
+  LIS_VECTOR rhs_lis;
+  const LIS_INT ln = tmsh.num_owned_nodes ();
+
+  lis_vector_create (LIS_COMM_WORLD, &rhs_lis);
+  lis_vector_set_size (rhs_lis, ln, 0);
+  double * const rhs = rhs_lis->value;
+  const double * const rho = rho_fixed->get_owned_data ().data ();
+
+  // Same as bim3a_rhs: the density is lumped, but is averaged over the parents at hanging nodes.
+  for (int ii = 0; ii < ln; ++ii)
+    rhs[ii] = rho[ii] * vol_patch->get_owned_data ()[ii];
+
+  for (auto const & node : hanging_nodes) {
+    double mean = 0.0;
+
+    for (int jj = 0; jj < node.num_parents; ++jj)
+      mean += rho[node.parents[jj]] / node.num_parents;
+
+    for (int jj = 0; jj < node.num_parents; ++jj)
+      rhs[node.parents[jj]] += (mean - rho[node.parents[jj]]) * node.volume;
+  }
 
   rho_fixed.reset ();
 
@@ -2139,26 +2184,8 @@ poisson_boltzmann::lis_solve_potential ()
     else if (bc == 3) //analytic Dir bc for a sphere of R = 2AA and q=1
       value = analytic_solution (node.pos[0], node.pos[1], node.pos[2]);
 
-    (*rhs)[node.row] = node.diagonal * value;
+    rhs[node.row] = node.diagonal * value;
   }
-
-  if (size > 1)
-    rhs->assemble ();
-
-  // lis RHS
-  LIS_INT i, is, ie, ln;
-  LIS_VECTOR rhs_lis;
-  ln = static_cast<LIS_INT> (rhs->get_owned_data ().size ());
-
-  lis_vector_create (LIS_COMM_WORLD, &rhs_lis);
-  lis_vector_set_size (rhs_lis, ln, 0);
-  lis_vector_get_range (rhs_lis, &is, &ie);
-
-  for (i=is; i<ie; i++)
-    lis_vector_set_value (LIS_INS_VALUE, i, rhs->get_owned_data ()[i-is], rhs_lis);
-
-  //cleaning of rhs
-  rhs.reset ();
 
   // lis PHI
   LIS_VECTOR phi_lis;
@@ -3355,6 +3382,9 @@ poisson_boltzmann::coulomb_boundary_conditions (double x, double y, double z)
   double k = std::sqrt (k2);
 
   for (const NS::Atom& i : atoms) {
+    if (i.charge == 0.0)
+      continue;
+
     dist = std::hypot ( (i.pos[0] - x), (i.pos[1] - y), (i.pos[2] - z));
     pot += i.charge*exp (-k*dist)/ (dist*eps_out);
   }

@@ -61,7 +61,7 @@ channels = ["conda-forge"]
 platforms = ["linux-64"]
 
 [tool.pixi.dependencies]
-python = ">=3.10,<3.14"
+python = ">=3.10,<4.0"
 pip = "*"
 c-compiler = "*"
 cxx-compiler = "*"

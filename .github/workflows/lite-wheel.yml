@@ -1,0 +1,79 @@
+name: NextGenPB Lite Linux wheel
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [nextgenpb-lite]
+    tags: ['lite-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release tag
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          test "$GITHUB_REF_NAME" = "lite-v$version"
+      - run: bash scripts/build-manylinux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nextgenpb-lite-manylinux_2_28_x86_64
+          path: wheelhouse/*.whl
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: nextgenpb-lite-manylinux_2_28_x86_64
+          path: wheelhouse
+      - name: Test the installed solver without the source tree
+        run: |
+          docker run --rm -w /check -e TMPDIR=/check \
+            -v "$PWD/wheelhouse:/wheels:ro" -v "$PWD/tests:/tests:ro" -v "$PWD/data:/data:ro" \
+            python:${{ matrix.python }}-slim-bookworm bash -ec '
+              python -m pip install --no-index --only-binary=:all: /wheels/*.whl
+              python -m pip check
+              python -c "from importlib.metadata import version; import nextgenpb_lite as pb; assert pb.__version__ == version(\"nextgenpb-lite\")"
+              python -m pip install pytest==8.4.2
+              python -m pytest -q -p no:cacheprovider /tests/test_nextgenpb_lite.py
+            '
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/lite-v') && github.repository == 'concept-lab/NextGenPB'
+    needs: test
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/nextgenpb-lite/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nextgenpb-lite-manylinux_2_28_x86_64
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

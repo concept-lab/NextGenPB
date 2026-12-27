@@ -27,6 +27,10 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Physics",
 ]
 
+[project.urls]
+Source = "https://github.com/concept-lab/NextGenPB/tree/lite-v1.0.0"
+Issues = "https://github.com/concept-lab/NextGenPB/issues"
+
 [project.optional-dependencies]
 vtu = ["numpy", "vtk"]
 dev = ["pytest"]
@@ -38,6 +42,8 @@ ngpb-lite = "nextgenpb_lite._cli:main"
 minimum-version = "build-system.requires"
 cmake.build-type = "Release"
 wheel.packages = ["python/nextgenpb_lite"]
+# The native code is a subprocess, not a Python extension. Keep the platform tag.
+wheel.py-api = "py3"
 sdist.include = [
   "CMakeLists.txt",
   "COPYING",

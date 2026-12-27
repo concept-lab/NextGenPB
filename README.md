@@ -6,8 +6,7 @@ Copyright (C) 2019-2025 Carlo de Falco
 
 Copyright (C) 2020-2021 Martina Politi
 
-This software is distributed under the terms
-the terms of the GNU/GPL licence v3
+This software is distributed under the GNU GPL v3 or later.
 
 # Overview
 ----------
@@ -27,9 +26,43 @@ on a rectangular domain.
 # Installation
 --------------
 
-### Option 1: Pixi (No `sudo` / `apt` Required)
+### Linux x86-64 wheel (no compiler or Pixi required)
 
-All C/C++ build and runtime dependencies (`cmake`, `ninja`, `cgal-cpp`, `libboost-devel`, `gmp`, `mpfr`, `tbb-devel`, `zlib`, compilers) are declared in [pyproject.toml](./pyproject.toml) from `conda-forge`:
+For CPython 3.9–3.14 on x86-64 Linux with glibc 2.28 or newer:
+
+```bash
+python -m pip install --only-binary=:all: nextgenpb-lite
+python -c 'from nextgenpb_lite import get_binary_path; print(get_binary_path())'
+```
+
+The `py3-none` tag is intentional: Python launches the bundled executable
+as a subprocess, so the same platform wheel works across Python versions.
+This is not a musl/Alpine wheel.
+
+The [1.0.0 source tree](https://github.com/concept-lab/NextGenPB/tree/lite-v1.0.0)
+includes the solver, BIM++, and the build scripts. For the corresponding
+dependency sources, follow the pinned download URLs in
+[CMakeLists.txt](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.0/CMakeLists.txt)
+(NanoShaper, p4est/libsc and LIS) and
+[build-manylinux.sh](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.0/scripts/build-manylinux.sh)
+(Boost, oneTBB and CGAL). The bundled AlmaLinux libraries are built from
+[GMP](https://repo.almalinux.org/vault/8.10/BaseOS/Source/Packages/gmp-6.1.2-11.el8.src.rpm),
+[MPFR](https://repo.almalinux.org/vault/8.10/BaseOS/Source/Packages/mpfr-3.1.6-1.el8.src.rpm)
+and [GCC (libgomp)](https://repo.almalinux.org/vault/8.10/BaseOS/Source/Packages/gcc-8.5.0-31.el8_10.alma.1.src.rpm).
+Third-party license notices are installed under `nextgenpb_lite/licenses`.
+
+To reproduce the build from a Git checkout on an x86-64 Docker host, run
+`bash scripts/build-manylinux.sh`. It uses a digest-pinned manylinux image,
+checks native dependency archives, and runs `auditwheel show`, `repair` and
+`show` again before copying the repaired wheel to `wheelhouse/`. Network
+access is needed during the build. Set `CMAKE_BUILD_PARALLEL_LEVEL` to adjust
+parallelism (default: 2). CI installs the artifact without an index in clean
+Python slim containers, checks linkage, and solves the unit sphere through
+both the CLI and Python API.
+
+### Source build: Pixi (No `sudo` / `apt` Required)
+
+All C/C++ build and runtime dependencies (`cmake`, `ninja`, `cgal-cpp`, `libboost-devel`, `gmp`, `mpfr`, `tbb-devel`, `zlib`, compilers) are declared in [pyproject.toml](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.0/pyproject.toml) from `conda-forge`:
 
 ```bash
 pixi install
@@ -42,7 +75,7 @@ To run the test suite inside Pixi:
 pixi run -e dev test
 ```
 
-### Option 2: System Packages + `pip install`
+### Source build: System Packages + `pip install`
 
 #### System Prerequisites (Ubuntu / Debian)
 

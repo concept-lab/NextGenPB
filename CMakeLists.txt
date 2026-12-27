@@ -91,6 +91,7 @@ else()
 
   ExternalProject_Add(p4est_ep
     URL "https://github.com/cburstedde/p4est/releases/download/v2.8.6/p4est-2.8.6.tar.gz"
+    URL_HASH SHA256=46ee0c6e5a24f45be97fba743f5ef3d9618c075b023e9421ded9fc8cf7811300
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     PREFIX "${CMAKE_BINARY_DIR}/deps/p4est_build"
     CONFIGURE_COMMAND <SOURCE_DIR>/configure
@@ -150,6 +151,7 @@ else()
 
   ExternalProject_Add(lis_ep
     URL "https://www.ssisc.org/lis/dl/lis-2.1.6.zip"
+    URL_HASH SHA256=7e2c4c5a1b96d2aa21fe799c073d7ca3cd5be79f350593d83102e37ca9780821
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     PREFIX "${CMAKE_BINARY_DIR}/deps/lis_build"
     BUILD_IN_SOURCE TRUE
@@ -178,6 +180,7 @@ endif()
 FetchContent_Declare(
   nanoshaper
   URL "https://gitlab.iit.it/SDecherchi/nanoshaper/-/archive/6fbbc68ccbb4eaadc196f1053d6e826d54ed8fe4/nanoshaper-6fbbc68ccbb4eaadc196f1053d6e826d54ed8fe4.tar.gz"
+  URL_HASH SHA256=09ea22b77caf39dda144e08aebba30debb375f9b5041672632fa326c9d4e86c8
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_GetProperties(nanoshaper)
@@ -274,6 +277,25 @@ target_link_libraries(ngpb-lite PRIVATE
 
 if(SKBUILD)
   install(TARGETS ngpb-lite RUNTIME DESTINATION nextgenpb_lite/bin)
+  set(notices nextgenpb_lite/licenses)
+  install(FILES third_party/bimpp_lite/COPYING DESTINATION ${notices}/bimpp)
+  install(FILES "${nanoshaper_SOURCE_DIR}/license.txt" DESTINATION ${notices}/nanoshaper)
+  file(STRINGS "${nanoshaper_SOURCE_DIR}/src/ConfigFile/ConfigFile.h" config_license LIMIT_COUNT 23)
+  list(JOIN config_license "\n" config_license)
+  file(WRITE "${CMAKE_BINARY_DIR}/ConfigFile.txt" "${config_license}\n")
+  install(FILES "${CMAKE_BINARY_DIR}/ConfigFile.txt" DESTINATION ${notices}/nanoshaper)
+  if(TARGET lis_ep)
+    ExternalProject_Get_Property(lis_ep SOURCE_DIR)
+    install(FILES "${SOURCE_DIR}/COPYING" DESTINATION ${notices}/lis)
+  endif()
+  if(TARGET p4est_ep)
+    ExternalProject_Get_Property(p4est_ep SOURCE_DIR)
+    install(DIRECTORY "${SOURCE_DIR}/" DESTINATION ${notices}/p4est
+      FILES_MATCHING PATTERN "COPYING" PATTERN "AUTHORS" PATTERN "LICENSE")
+  endif()
+  if(NGPB_WHEEL_NOTICES)
+    install(DIRECTORY "${NGPB_WHEEL_NOTICES}/" DESTINATION ${notices})
+  endif()
 else()
   install(TARGETS ngpb-lite RUNTIME DESTINATION bin)
 endif()

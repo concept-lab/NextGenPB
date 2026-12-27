@@ -231,7 +231,8 @@ ray_cache_t::init_analytical_surf_ns (const std::vector<NS::Atom> & atoms, const
   ns->setConfig<bool> ("Accurate_Triangulation",true);
   ns->setConfig<double> ("Self_Intersections_Grid_Coefficient", 1.5);
 
-  ns->setConfig<bool> ("Build_epsilon_maps",true);
+  // The maps are only filled along with the rays of the whole grid.
+  ns->setConfig<bool> ("Build_epsilon_maps",trace_grid);
 
   // build the grid in the new mode
   ns->setConfig<bool> ("PB_grid_mode",true);

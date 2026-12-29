@@ -1,15 +1,37 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-image=quay.io/pypa/manylinux_2_28_x86_64@sha256:277f0f39fe27975b3e40beaab66f459089f574bd0429b84baa319052a9fada8a
+arch=$(uname -m)
+case "$arch" in
+    x86_64)
+        platform=linux/amd64
+        digest=277f0f39fe27975b3e40beaab66f459089f574bd0429b84baa319052a9fada8a
+        gmpxx_sha=897098526c5267a92a4cacb9d89b3f89320e0f5449f02acfc17b0bbeb343df68
+        gmp_sha=6db55f38b5233d298e2daa82399d07e4b924a99c82c3c6d85c8af018c9b9bf55
+        mpfr_sha=c9bbfb0d63e7b02b92f2733b79089ae38131818be27d3c991943514ad4f8e9c1
+        ;;
+    aarch64|arm64)
+        arch=aarch64
+        platform=linux/arm64
+        digest=26d6f1dc5123defd732bff3c3684b6b641176f73f1fedd14bf232193169de671
+        gmpxx_sha=7d544529996efea6b7cc9a689a526050095ceffea4143ec5907191a549b58059
+        gmp_sha=57de0212667c789e938c7c239f9d50e62922e503d6464929e935a60e48d11840
+        mpfr_sha=68b0a26a5e62365ad86c312793a1b757633a9001bc58234307206f61ce1c93c1
+        ;;
+    *)
+        echo "Unsupported build architecture: $arch" >&2
+        exit 1
+        ;;
+esac
+tag=manylinux_2_28_$arch
 if [[ ${1:-} != --inside ]]; then
     cd "$(dirname "$0")/.."
     mkdir -p wheelhouse
-    exec docker run --rm --platform linux/amd64 \
+    exec docker run --rm --platform "$platform" \
         -v "$PWD:/src:ro" -v "$PWD/wheelhouse:/out" -w /build \
         -e SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
         -e CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-2}" \
-        "$image" bash /src/scripts/build-manylinux.sh --inside
+        "quay.io/pypa/$tag@sha256:$digest" bash /src/scripts/build-manylinux.sh --inside
 fi
 
 export TMPDIR=$PWD PATH=/opt/python/cp312-cp312/bin:$PATH
@@ -20,12 +42,9 @@ fetch() {
 
 # Match the runtime libraries already present in the pinned AlmaLinux image.
 repo=https://repo.almalinux.org/almalinux/8
-fetch gmpxx.rpm "$repo/BaseOS/x86_64/os/Packages/gmp-c++-6.1.2-11.el8.x86_64.rpm" \
-    897098526c5267a92a4cacb9d89b3f89320e0f5449f02acfc17b0bbeb343df68
-fetch gmp.rpm "$repo/BaseOS/x86_64/os/Packages/gmp-devel-6.1.2-11.el8.x86_64.rpm" \
-    6db55f38b5233d298e2daa82399d07e4b924a99c82c3c6d85c8af018c9b9bf55
-fetch mpfr.rpm "$repo/AppStream/x86_64/os/Packages/mpfr-devel-3.1.6-1.el8.x86_64.rpm" \
-    c9bbfb0d63e7b02b92f2733b79089ae38131818be27d3c991943514ad4f8e9c1
+fetch gmpxx.rpm "$repo/BaseOS/$arch/os/Packages/gmp-c++-6.1.2-11.el8.$arch.rpm" "$gmpxx_sha"
+fetch gmp.rpm "$repo/BaseOS/$arch/os/Packages/gmp-devel-6.1.2-11.el8.$arch.rpm" "$gmp_sha"
+fetch mpfr.rpm "$repo/AppStream/$arch/os/Packages/mpfr-devel-3.1.6-1.el8.$arch.rpm" "$mpfr_sha"
 rpm -i gmpxx.rpm gmp.rpm mpfr.rpm
 
 python -m pip install --no-cache-dir cmake==3.31.6 ninja==1.11.1.4 \
@@ -58,6 +77,6 @@ cp -r /usr/share/licenses/{gcc,gmp,mpfr} notices/
 export CMAKE_ARGS="-DCGAL_DIR=$PWD/CGAL-5.6.1 -DNGPB_WHEEL_NOTICES=$PWD/notices"
 python -m pip wheel --no-build-isolation --no-deps -w raw /src
 auditwheel show raw/*.whl
-auditwheel repair --plat manylinux_2_28_x86_64 -w repaired raw/*.whl
+auditwheel repair --plat "$tag" -w repaired raw/*.whl
 auditwheel show repaired/*.whl
-cp repaired/nextgenpb_lite-*-py3-none-*manylinux_2_28_x86_64*.whl /out/
+cp repaired/nextgenpb_lite-*-py3-none-*"$tag"*.whl /out/

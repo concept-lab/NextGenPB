@@ -16,7 +16,14 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    name: build (${{ matrix.platform.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: &platforms
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -30,17 +37,19 @@ jobs:
       - run: bash scripts/build-manylinux.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: nextgenpb-lite-manylinux_2_28_x86_64
-          path: wheelhouse/*.whl
+          name: nextgenpb-lite-manylinux_2_28_${{ matrix.platform.arch }}
+          path: wheelhouse/*manylinux_2_28_${{ matrix.platform.arch }}*.whl
           if-no-files-found: error
 
   test:
+    name: test (${{ matrix.platform.arch }}, Python ${{ matrix.python }})
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
+        platform: *platforms
         python: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: nextgenpb-lite-manylinux_2_28_x86_64
+          name: nextgenpb-lite-manylinux_2_28_${{ matrix.platform.arch }}
           path: wheelhouse
       - name: Test the installed solver without the source tree
         run: |
@@ -74,13 +83,19 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: nextgenpb-lite-manylinux_2_28_x86_64
+          pattern: nextgenpb-lite-manylinux_2_28_*
+          merge-multiple: true
           path: dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
   verify:
+    name: verify (${{ matrix.platform.arch }})
     needs: publish
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: *platforms
+    runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -88,7 +103,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: nextgenpb-lite-manylinux_2_28_x86_64
+          name: nextgenpb-lite-manylinux_2_28_${{ matrix.platform.arch }}
           path: wheelhouse
       - name: Verify the public wheel against the tested artifact
         run: |

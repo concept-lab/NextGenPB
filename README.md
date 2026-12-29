@@ -26,9 +26,14 @@ on a rectangular domain.
 # Installation
 --------------
 
-### Linux x86-64 wheel (no compiler or Pixi required)
+### Linux wheels (no compiler or Pixi required)
 
-For CPython 3.9–3.14 on x86-64 Linux with glibc 2.28 or newer:
+For CPython 3.9–3.14 on Linux with glibc 2.28 or newer, the wheel build
+supports x86-64 and ARM64 (`aarch64`). The 1.0.0 release on PyPI is
+x86-64 only. Until the first ARM64 release, use the `manylinux_2_28_aarch64`
+wheel from CI or one of the source builds below.
+
+To install a published wheel for your architecture:
 
 ```bash
 python -m pip install --only-binary=:all: nextgenpb-lite
@@ -51,14 +56,15 @@ dependency sources, follow the pinned download URLs in
 and [GCC (libgomp)](https://repo.almalinux.org/vault/8.10/BaseOS/Source/Packages/gcc-8.5.0-31.el8_10.alma.1.src.rpm).
 Third-party license notices are installed under `nextgenpb_lite/licenses`.
 
-To reproduce the build from a Git checkout on an x86-64 Docker host, run
-`bash scripts/build-manylinux.sh`. It uses a digest-pinned manylinux image,
-checks native dependency archives, and runs `auditwheel show`, `repair` and
-`show` again before copying the repaired wheel to `wheelhouse/`. Network
-access is needed during the build. Set `CMAKE_BUILD_PARALLEL_LEVEL` to adjust
-parallelism (default: 2). CI installs the artifact without an index in clean
-Python slim containers, checks linkage, and solves the unit sphere through
-both the CLI and Python API.
+To build from a Git checkout on an x86-64 or ARM64 Docker host, run
+`bash scripts/build-manylinux.sh`. It selects a digest-pinned manylinux image
+for the host architecture, checks native dependency archives, and runs
+`auditwheel show`, `repair` and `show` again before copying the repaired
+wheel to `wheelhouse/`. Network access is needed during the build. Set
+`CMAKE_BUILD_PARALLEL_LEVEL` to adjust parallelism (default: 2). On each
+native architecture, CI installs the wheel without an index in clean Python
+slim containers, checks linkage, and solves the unit sphere through both
+the CLI and Python API.
 
 ### Source build: Pixi (No `sudo` / `apt` Required)
 

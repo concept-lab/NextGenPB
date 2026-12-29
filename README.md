@@ -28,12 +28,8 @@ on a rectangular domain.
 
 ### Linux wheels (no compiler or Pixi required)
 
-For CPython 3.9–3.14 on Linux with glibc 2.28 or newer, the wheel build
-supports x86-64 and ARM64 (`aarch64`). The 1.0.0 release on PyPI is
-x86-64 only. Until the first ARM64 release, use the `manylinux_2_28_aarch64`
-wheel from CI or one of the source builds below.
-
-To install a published wheel for your architecture:
+For CPython 3.9–3.14 on x86-64 or ARM64 (`aarch64`) Linux with glibc 2.28 or
+newer (version 1.0.0 is x86-64 only; use 1.0.1 or newer on ARM64):
 
 ```bash
 python -m pip install --only-binary=:all: nextgenpb-lite
@@ -44,12 +40,12 @@ The `py3-none` tag is intentional: Python launches the bundled executable
 as a subprocess, so the same platform wheel works across Python versions.
 This is not a musl/Alpine wheel.
 
-The [1.0.0 source tree](https://github.com/concept-lab/NextGenPB/tree/lite-v1.0.0)
+The [1.0.1 source tree](https://github.com/concept-lab/NextGenPB/tree/lite-v1.0.1)
 includes the solver, BIM++, and the build scripts. For the corresponding
 dependency sources, follow the pinned download URLs in
-[CMakeLists.txt](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.0/CMakeLists.txt)
+[CMakeLists.txt](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.1/CMakeLists.txt)
 (NanoShaper, p4est/libsc and LIS) and
-[build-manylinux.sh](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.0/scripts/build-manylinux.sh)
+[build-manylinux.sh](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.1/scripts/build-manylinux.sh)
 (Boost, oneTBB and CGAL). The bundled AlmaLinux libraries are built from
 [GMP](https://repo.almalinux.org/vault/8.10/BaseOS/Source/Packages/gmp-6.1.2-11.el8.src.rpm),
 [MPFR](https://repo.almalinux.org/vault/8.10/BaseOS/Source/Packages/mpfr-3.1.6-1.el8.src.rpm)
@@ -68,7 +64,7 @@ the CLI and Python API.
 
 ### Source build: Pixi (No `sudo` / `apt` Required)
 
-All C/C++ build and runtime dependencies (`cmake`, `ninja`, `cgal-cpp`, `libboost-devel`, `gmp`, `mpfr`, `tbb-devel`, `zlib`, compilers) are declared in [pyproject.toml](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.0/pyproject.toml) from `conda-forge`:
+All C/C++ build and runtime dependencies (`cmake`, `ninja`, `cgal-cpp`, `libboost-devel`, `gmp`, `mpfr`, `tbb-devel`, `zlib`, compilers) are declared in [pyproject.toml](https://github.com/concept-lab/NextGenPB/blob/lite-v1.0.1/pyproject.toml) from `conda-forge`:
 
 ```bash
 pixi install

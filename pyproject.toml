@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "nextgenpb-lite"
-version = "1.0.0"
+version = "1.0.1"
 description = "NextGenPB Lite: pip-installable linearized Poisson-Boltzmann solver without MPI, MUMPS, or Octave"
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
@@ -28,7 +28,7 @@ classifiers = [
 ]
 
 [project.urls]
-Source = "https://github.com/concept-lab/NextGenPB/tree/lite-v1.0.0"
+Source = "https://github.com/concept-lab/NextGenPB/tree/lite-v1.0.1"
 
 [project.optional-dependencies]
 vtu = ["numpy", "vtk"]
